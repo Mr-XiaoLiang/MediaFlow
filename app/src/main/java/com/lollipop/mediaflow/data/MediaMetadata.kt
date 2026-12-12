@@ -73,7 +73,12 @@ class MediaMetadata(
     }
 
     val dimensionsFormat: String by lazy {
-        "$width × $height"
+        // 远程元数据可能只拿到时长（未取宽高），此时不展示「0 × 0」。
+        if (width <= 0 || height <= 0) {
+            ""
+        } else {
+            "$width × $height"
+        }
     }
 
     val needRotate: Boolean = rotation == 90 || rotation == 270

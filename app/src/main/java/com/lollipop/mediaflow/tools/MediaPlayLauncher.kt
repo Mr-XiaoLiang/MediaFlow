@@ -24,6 +24,7 @@ class MediaPlayLauncher(
         const val EXTRA_MEDIA_POSITION = "extra_media_position"
         const val EXTRA_MEDIA_TYPE = "extra_media_type"
         const val EXTRA_MEDIA_SOURCE_ID = "extra_media_source_id"
+        const val EXTRA_MEDIA_FOLDER = "extra_media_folder"
 
         fun params(): Index {
             return Index()
@@ -36,6 +37,7 @@ class MediaPlayLauncher(
             type: MediaType,
             target: Class<out Activity>,
             sourceId: SourceId = SourceId.Local,
+            folder: String = "",
         ): Intent {
             val intent = Intent(context, target)
             intent.putExtra(EXTRA_MEDIA_VISIBILITY, visibility.key)
@@ -43,6 +45,8 @@ class MediaPlayLauncher(
             intent.putExtra(EXTRA_MEDIA_TYPE, type.dataKey)
             // 来源以 key 字符串跨进程传递，读取端用 SourceId.parse 还原。
             intent.putExtra(EXTRA_MEDIA_SOURCE_ID, sourceId.key)
+            // 远程目录：播放集合取自该目录（本地为空串）。
+            intent.putExtra(EXTRA_MEDIA_FOLDER, folder)
             if (context !is Activity) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -71,6 +75,10 @@ class MediaPlayLauncher(
                         EXTRA_MEDIA_SOURCE_ID,
                         getMediaSourceId(intent = srcIntent, savedState = null).key
                     )
+                    putExtra(
+                        EXTRA_MEDIA_FOLDER,
+                        getMediaFolder(intent = srcIntent, savedState = null)
+                    )
                 }
             )
         }
@@ -80,7 +88,8 @@ class MediaPlayLauncher(
                 visibility = getMediaVisibility(intent = activity.intent, savedState = state),
                 position = getMediaPosition(intent = activity.intent, savedState = state),
                 type = getMediaType(intent = activity.intent, savedState = state),
-                sourceId = getMediaSourceId(intent = activity.intent, savedState = state)
+                sourceId = getMediaSourceId(intent = activity.intent, savedState = state),
+                folder = getMediaFolder(intent = activity.intent, savedState = state)
             )
         }
 
@@ -149,6 +158,15 @@ class MediaPlayLauncher(
             return SourceId.Local
         }
 
+        private fun getMediaFolder(intent: Intent?, savedState: Bundle?): String {
+            savedState?.getString(EXTRA_MEDIA_FOLDER)?.let {
+                if (it.isNotEmpty()) {
+                    return it
+                }
+            }
+            return intent?.getStringExtra(EXTRA_MEDIA_FOLDER).orEmpty()
+        }
+
     }
 
     private var launcher: ActivityResultLauncher<LaunchParams>? = null
@@ -162,6 +180,7 @@ class MediaPlayLauncher(
         position: Int = 0,
         type: MediaType = MediaType.Image,
         sourceId: SourceId = SourceId.Local,
+        folder: String = "",
     ) {
         launcher?.launch(
             LaunchParams(
@@ -169,6 +188,7 @@ class MediaPlayLauncher(
                 position = position,
                 type = type,
                 sourceId = sourceId,
+                folder = folder,
             )
         )
     }
@@ -188,6 +208,7 @@ class MediaPlayLauncher(
             type = input.type,
             target = target,
             sourceId = input.sourceId,
+            folder = input.folder,
         )
     }
 
@@ -203,7 +224,8 @@ class MediaPlayLauncher(
             visibility = getMediaVisibility(intent = intent, savedState = null),
             position = getMediaPosition(intent = intent, savedState = null),
             type = getMediaType(intent = intent, savedState = null),
-            sourceId = getMediaSourceId(intent = intent, savedState = null)
+            sourceId = getMediaSourceId(intent = intent, savedState = null),
+            folder = getMediaFolder(intent = intent, savedState = null)
         )
     }
 
@@ -212,6 +234,7 @@ class MediaPlayLauncher(
         val position: Int,
         val type: MediaType,
         val sourceId: SourceId = SourceId.Local,
+        val folder: String = "",
     )
 
     class Index {
@@ -268,7 +291,9 @@ class MediaIndex(
     val position: Int = 0,
     val type: MediaType = MediaType.Image,
     /** 打开该媒体所在的数据来源；默认本地。 */
-    val sourceId: SourceId = SourceId.Local
+    val sourceId: SourceId = SourceId.Local,
+    /** 远程目录（本地为空串）；播放集合取自该目录。 */
+    val folder: String = ""
 ) {
 
     companion object {

@@ -283,6 +283,8 @@ class PreferencesActivity : BasicComposeActivity() {
     private fun HomeGroup() {
         val isDisplayLabelInList by remember { Preferences.isDisplayLabelInList.state }
 
+        val isDisplaySizeInList by remember { Preferences.isDisplaySizeInList.state }
+
         val customSloganValue by remember { Preferences.customSloganValue.state }
 
         val allowSloganBarAutoHide by remember { Preferences.allowSloganBarAutoHide.state }
@@ -293,6 +295,16 @@ class PreferencesActivity : BasicComposeActivity() {
             isChecked = isDisplayLabelInList
         ) {
             Preferences.isDisplayLabelInList.set(it)
+        }
+
+        PreferencesDivider()
+
+        PreferencesSwitch(
+            name = stringResource(id = R.string.label_display_size_in_list),
+            summary = stringResource(id = R.string.summary_display_size_in_list),
+            isChecked = isDisplaySizeInList
+        ) {
+            Preferences.isDisplaySizeInList.set(it)
         }
 
         PreferencesDivider()

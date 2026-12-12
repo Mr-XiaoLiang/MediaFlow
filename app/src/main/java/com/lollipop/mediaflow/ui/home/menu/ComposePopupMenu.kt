@@ -24,6 +24,8 @@ class ComposePopupMenu private constructor(
     class Item(
         val tag: String,
         @param:StringRes val titleRes: Int,
+        /** 直接给出的标题（动态内容，如文件夹名）；非空时优先于 [titleRes]。 */
+        val titleText: String?,
         @param:DrawableRes val iconRes: Int
     )
 
@@ -43,7 +45,20 @@ class ComposePopupMenu private constructor(
             @StringRes titleRes: Int,
             @DrawableRes iconRes: Int
         ): Builder = apply {
-            menu.add(Item(tag, titleRes, iconRes))
+            menu.add(Item(tag, titleRes, null, iconRes))
+        }
+
+        /**
+         * 直接以字符串给出标题（动态内容，如祖先文件夹名）。
+         *
+         * 与资源 id 版本并存：静态文案仍走资源，便于本地化。
+         */
+        fun addMenu(
+            tag: String,
+            title: String,
+            @DrawableRes iconRes: Int
+        ): Builder = apply {
+            menu.add(Item(tag, 0, title, iconRes))
         }
 
         fun gravity(gravity: Int): Builder = apply {

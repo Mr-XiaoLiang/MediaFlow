@@ -7,9 +7,12 @@ import androidx.lifecycle.lifecycleScope
 import com.lollipop.mediaflow.tools.BiometricAuthHelper
 import com.lollipop.mediaflow.data.SourceLoader
 import com.lollipop.mediaflow.data.local.MediaDirectoryTree
+import com.lollipop.mediaflow.data.source.RemoteEntry
+import com.lollipop.mediaflow.data.source.SourceId
 import com.lollipop.mediaflow.page.archive.ArchiveRenameActivity
+import com.lollipop.mediaflow.page.remote.RemoteBrowseActivity
 import com.lollipop.mediaflow.page.settings.PreferencesActivity
-import com.lollipop.mediaflow.page.settings.RootUriManagerActivity
+import com.lollipop.mediaflow.page.settings.SourceManagerActivity
 import com.lollipop.mediaflow.page.sort.SortAssistantActivity
 import com.lollipop.mediaflow.page.tools.VideoDuplicateFinderActivity
 import com.lollipop.mediaflow.tools.MediaIndex
@@ -109,14 +112,36 @@ class MainActivity : BasicComposeActivity(), HomePageActions,
 
     override fun onAddSource(page: HomePage) {
         currentPage = page
-        RootUriManagerActivity.start(this, visibility = page.visibility)
+        SourceManagerActivity.start(this, visibility = page.visibility)
+    }
+
+    override fun onRemoteTitleClick(page: HomePage, sourceId: SourceId) {
+        currentPage = page
+        RemoteBrowseActivity.start(this, sourceId)
+    }
+
+    override fun onRemoteEntryClick(page: HomePage, sourceId: SourceId, entry: RemoteEntry) {
+        currentPage = page
+        when (entry) {
+            is RemoteEntry.Folder -> RemoteBrowseActivity.start(
+                context = this,
+                sourceId = sourceId,
+                path = entry.id
+            )
+
+            is RemoteEntry.Media -> RemoteBrowseActivity.start(
+                context = this,
+                sourceId = sourceId,
+                autoPlay = entry.id
+            )
+        }
     }
 
     override fun onMenuAction(page: HomePage, tag: String) {
         currentPage = page
         when (tag) {
             HomeMenuKeys.SOURCE_MANAGER -> {
-                RootUriManagerActivity.start(this, visibility = page.visibility)
+                SourceManagerActivity.start(this, visibility = page.visibility)
             }
 
             HomeMenuKeys.PREFERENCES -> {

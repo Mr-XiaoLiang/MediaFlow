@@ -117,4 +117,38 @@
     <!-- Flow 页音量 / 亮度调节面板 -->
     <string name="label_volume">Volume</string>
     <string name="label_brightness">Brightness</string>
+
+    <!-- 远程来源（WebDAV 等） -->
+    <string name="remote_source_protocol_unknown">Unsupported source type</string>
+    <string name="remote_source_duplicate">This source already exists. Edit it in the list instead.</string>
+    <string name="remote_source_type_title">Add Source</string>
+    <string name="remote_source_add_title">Add %1$s</string>
+    <string name="remote_source_edit_title">Edit %1$s</string>
+    <string name="remote_source_alias">Display Name</string>
+    <string name="remote_source_error_alias">Enter a display name</string>
+    <string name="remote_source_password_keep">Leave empty to keep the current password</string>
+    <string name="remote_source_test">Test Connection</string>
+    <string name="remote_source_testing">Testing connection…</string>
+    <string name="remote_source_test_ok">Connection OK</string>
+    <string name="remote_source_test_failed">Connection failed</string>
+    <string name="remote_source_save">Save</string>
+    <string name="remote_source_connecting">Checking connection…</string>
+    <string name="remote_source_connected">Connected</string>
+    <string name="remote_source_connect_failed">Connection failed</string>
+    <string name="remote_source_loading">Loading…</string>
+    <string name="remote_source_load_failed">Failed to load. Tap to retry.</string>
+    <string name="remote_source_empty_folder">This folder is empty</string>
+    <string name="remote_source_retry">Retry</string>
+    <string name="remote_source_delete_title">Delete Source</string>
+    <string name="remote_source_delete_message">Remove “%1$s”? Its cached data will be cleared.</string>
+    <string name="remote_source_delete_confirm">Delete</string>
+    <string name="remote_source_cancel">Cancel</string>
+    <string name="remote_source_list_local">Local</string>
+    <string name="webdav_field_base_url">Server Address</string>
+    <string name="webdav_field_username">User Name</string>
+    <string name="webdav_field_password">Password</string>
+    <string name="webdav_field_root_path">Root Folder</string>
+    <string name="webdav_error_base_url">Enter a valid http:// or https:// address</string>
+    <string name="webdav_error_root_path">Root folder must be an absolute path starting with /</string>
+    <string name="content_desc_back">Back</string>
 </resources>

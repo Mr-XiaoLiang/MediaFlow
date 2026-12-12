@@ -17,9 +17,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.lifecycleScope
 import com.lollipop.mediaflow.data.MediaMetadata
 import com.lollipop.mediaflow.data.MediaSource
-import com.lollipop.mediaflow.data.SourceLoader
+import com.lollipop.mediaflow.data.source.MediaBackends
 import com.lollipop.mediaflow.data.local.ArchiveQuick
-import com.lollipop.mediaflow.data.local.LocalState
 import com.lollipop.mediaflow.data.LMedia
 import com.lollipop.mediaflow.data.local.MediaType
 import com.lollipop.mediaflow.data.sizeFormat
@@ -111,11 +110,12 @@ class VideoFlowComposeActivity : BasicFlowComposeActivity() {
         updatePipParams()
         registerHotKey()
         observePipState()
-        // 只读缓存投影（快、不扫盘）；列表的后续变化由 MediaView 的 State 驱动
+        // 数据准备：本地从缓存投影（快、不扫盘），远程按目录缓存优先。
         lifecycleScope.launch {
-            SourceLoader.Local.fill(
-                this@VideoFlowComposeActivity,
-                LocalState.of(mediaParams.visibility, MediaType.Video)
+            MediaSource.of(mediaParams.visibility, MediaType.Video).prepare(
+                context = this@VideoFlowComposeActivity,
+                sourceId = mediaParams.params.sourceId,
+                folder = mediaParams.params.folder
             )
         }
     }
@@ -146,7 +146,7 @@ class VideoFlowComposeActivity : BasicFlowComposeActivity() {
             MediaSource.of(mediaParams.visibility, MediaType.Video)
         }
         // 观察式读取：投影 State 在组合中被订阅，Catalog 版本 / 排序 / 范围变化都会触发重组
-        val videos = source.bySource(mediaParams.params.sourceId)
+        val videos = source.bySource(mediaParams.params.sourceId, mediaParams.params.folder)
 
         // 归档 / 移除后索引收敛：列表变短时把当前页夹回有效范围
         LaunchedEffect(videos.size) {
@@ -183,6 +183,8 @@ class VideoFlowComposeActivity : BasicFlowComposeActivity() {
                 isPipMode = shell.isPipMode,
                 // 侧栏开关过渡期间抑制内容（本页据此暂停播放）
                 isContentSuppressed = shell.isContentSuppressed,
+                // 远程来源本轮不提供归档能力：隐藏入口，避免点了没有反馈。
+                isArchiveEnabled = MediaBackends.archiver(mediaParams.params.sourceId) != null,
                 pipActions = pipActions,
                 hotKeyTarget = hotKeyTarget,
                 scrollToIndex = scrollRequest.intValue,
@@ -226,7 +228,7 @@ class VideoFlowComposeActivity : BasicFlowComposeActivity() {
             MediaSource.of(mediaParams.visibility, MediaType.Video)
         }
         FlowSidePanel(
-            items = source.bySource(mediaParams.params.sourceId),
+            items = source.bySource(mediaParams.params.sourceId, mediaParams.params.folder),
             selectedIndex = currentIndex.intValue,
             onItemClick = { index -> scrollRequest.intValue = index }
         )

@@ -160,4 +160,8 @@
     <string name="label_feature_guide">Feature Guide</string>
     <string name="summary_feature_guide">Clear the guide records; the guide tips will be shown again when the related pages are entered</string>
     <string name="summary_feature_guide_reset">Reset. The guide tips will be shown again when the related page is entered</string>
+
+    <!-- 首页：卡片体积 -->
+    <string name="label_display_size_in_list">Show file size</string>
+    <string name="summary_display_size_in_list">Show the size badge on media cards on the home page</string>
 </resources>

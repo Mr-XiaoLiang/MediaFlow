@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material3.HorizontalDivider
@@ -24,8 +26,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lollipop.mediaflow.ui.theme.currentThemeColor
@@ -162,8 +170,7 @@ fun PreferencesIntent(
     name: String,
     summary: String,
     onClick: () -> Unit
-) {
-    Row(
+) {    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -298,6 +305,79 @@ fun PreferencesSlide(
                 thumbColor = MaterialTheme.colorScheme.primary,
                 activeTrackColor = MaterialTheme.colorScheme.primary,
             )
+        )
+    }
+}
+
+/**
+ * 文本输入项（与设置页其余条目同一套排版：左标题、下方输入框）。
+ *
+ * 刻意不用 `OutlinedTextField`：Material 默认的描边与配色与本页主题不一致，
+ * 这里用 `BasicTextField` + 主题色圆角底，与分组卡片保持同一观感。
+ *
+ * @param isPassword 口令输入：以圆点显示，编辑时留空表示「不修改」。
+ * @param placeholder 输入框为空时的提示（弱化显示）。
+ */
+@Composable
+fun PreferencesTextField(
+    name: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    isPassword: Boolean = false,
+    placeholder: String = "",
+) {
+    val themeColor = currentThemeColor()
+    val visualTransformation = if (isPassword) {
+        PasswordVisualTransformation()
+    } else {
+        VisualTransformation.None
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = name,
+            color = themeColor.buttonText,
+            modifier = Modifier.fillMaxWidth(),
+            fontSize = 16.sp
+        )
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            textStyle = TextStyle(
+                color = themeColor.buttonText,
+                fontSize = 15.sp
+            ),
+            cursorBrush = SolidColor(themeColor.buttonText),
+            visualTransformation = visualTransformation,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Text,
+                imeAction = ImeAction.Next
+            ),
+            decorationBox = { innerTextField ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(themeColor.buttonMask)
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                ) {
+                    if (value.isEmpty() && placeholder.isNotEmpty()) {
+                        Text(
+                            text = placeholder,
+                            color = themeColor.buttonText.copy(alpha = 0.5F),
+                            fontSize = 15.sp
+                        )
+                    }
+                    innerTextField()
+                }
+            }
         )
     }
 }

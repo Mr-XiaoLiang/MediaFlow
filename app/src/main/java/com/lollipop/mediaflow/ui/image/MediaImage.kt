@@ -11,8 +11,11 @@ import com.bumptech.glide.integration.compose.ExperimentalGlideComposeApi
 import com.bumptech.glide.integration.compose.GlideImage
 import com.bumptech.glide.integration.compose.RequestBuilderTransform
 import com.bumptech.glide.load.engine.DiskCacheStrategy
+import com.bumptech.glide.load.model.GlideUrl
+import com.bumptech.glide.load.model.LazyHeaders
 import com.bumptech.glide.request.RequestOptions
 import com.lollipop.mediaflow.BuildConfig
+import com.lollipop.mediaflow.data.source.RemoteImage
 import com.lollipop.mediaflow.tools.ImageLoadProbe
 
 /**
@@ -59,7 +62,7 @@ private val FlowImageOptions: RequestOptions = RequestOptions()
 @OptIn(ExperimentalGlideComposeApi::class)
 @Composable
 fun MediaImage(
-    /** Glide model：`Uri` / `String`（含 `content://`、`file://`、`http(s)://`）/ `File` 等。 */
+    /** Glide model：`Uri` / `String`（含 `content://`、`file://`、`http(s)://`）/ `File` / [RemoteImage] 等。 */
     data: Any?,
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
@@ -67,6 +70,14 @@ fun MediaImage(
     /** 目标解码尺寸（像素）。建议传「该媒体的显示尺寸」（与显示比例一致），以获得最优的内存与缓存命中。 */
     targetSize: IntSize? = null,
 ) {
+    // 远程图片：把「地址 + 鉴权头」转换成 Glide 的 GlideUrl。
+    // 数据层不依赖 Glide，因此转换只发生在这一处。
+    val model = remember(data) {
+        when (data) {
+            is RemoteImage -> data.toGlideModel()
+            else -> data
+        }
+    }
     // 必须 remember：`requestBuilderTransform` 参与 GlideImage 内部 `remember` 的 key，
     // 若每次重组都新建 lambda，会导致请求被反复重建（这正是"尺寸/参数不稳 → 反复加载"的一种成因）。
     val transform: RequestBuilderTransform<Drawable> = remember(targetSize) {
@@ -78,12 +89,23 @@ fun MediaImage(
         }
     }
     GlideImage(
-        model = data,
+        model = model,
         contentDescription = contentDescription,
         modifier = modifier,
         contentScale = contentScale,
         requestBuilderTransform = transform,
     )
+}
+
+/** 远程图片 → Glide 模型（带鉴权头）。 */
+private fun RemoteImage.toGlideModel(): Any {
+    if (headers.isEmpty()) {
+        return url
+    }
+    val lazyHeaders = LazyHeaders.Builder().apply {
+        headers.forEach { (key, value) -> addHeader(key, value) }
+    }.build()
+    return GlideUrl(url, lazyHeaders)
 }
 
 /** 把 [targetSize] 钉进请求，并夹逼到全局上限。 */

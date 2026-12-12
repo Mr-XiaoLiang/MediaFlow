@@ -5,15 +5,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -38,6 +38,7 @@ import com.lollipop.mediaflow.R
 import com.lollipop.mediaflow.data.LMedia
 import com.lollipop.mediaflow.data.local.MediaInfo
 import com.lollipop.mediaflow.data.local.MediaType
+import com.lollipop.mediaflow.data.sizeFormat
 import com.lollipop.mediaflow.ui.image.MediaImage
 import com.lollipop.mediaflow.ui.theme.currentThemeColor
 import kotlin.math.roundToInt
@@ -45,6 +46,9 @@ import kotlin.math.roundToInt
 /**
  * 首页媒体卡片：固定宽度卡片，宽高比由元数据决定（用于瀑布流错落展示）。
  * 复用 [LMedia.loadMetadata] 异步加载时长 / 尺寸，加载完成后自动重排。
+ *
+ * 角标统一位于**右下角、纵向堆叠**（时长 → 体积 → 名称）：
+ * 小屏或窄卡片上横向并排会互相挤压，导致文字被裁。
  */
 
 /** 时长标签字体，对齐 View 版 item_media_staggered.xml 的 `@font/roboto_medium`。 */
@@ -55,8 +59,8 @@ private val DurationFontFamily = FontFamily(
 /** 卡片四周的内边距：封面实际显示区域 = 列宽 - 2 × 本值。 */
 private val CardPadding = 4.dp
 
-/** 远程来源行的固定卡片宽度（与 [RemoteSourceRow] 的 `Modifier.width` 一致）。 */
-private val RemoteCardWidth = 150.dp
+/** 无封面时的占位图标尺寸。 */
+private val PlaceholderIconSize = 36.dp
 
 @Composable
 fun HomeMediaCard(
@@ -71,6 +75,8 @@ fun HomeMediaCard(
     slotWidthPx: Int,
     modifier: Modifier = Modifier,
     showLabel: Boolean = false,
+    /** 是否显示体积角标（由页面读取偏好后传入，本地与远程一致）。 */
+    showSize: Boolean = false,
     onClick: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -102,7 +108,9 @@ fun HomeMediaCard(
     }
 
     val duration = metadata?.durationFormat ?: ""
+    val sizeText = remember(media.size) { media.sizeFormat }
     val themeColor = currentThemeColor()
+    val imageModel = media.imageModel
 
     Box(
         modifier = modifier
@@ -113,25 +121,42 @@ fun HomeMediaCard(
             .background(themeColor.buttonMask)
             .clickable(onClick = onClick)
     ) {
-        MediaImage(
-            data = media.uri,
-            contentDescription = media.name,
-            modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop,
-            targetSize = thumbnailSize,
-        )
+        if (imageModel != null) {
+            MediaImage(
+                data = imageModel,
+                contentDescription = media.name,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                targetSize = thumbnailSize,
+            )
+        } else {
+            // 无可用封面（如远程视频）：统一占位，不发起加载。
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = themeColor.buttonText.copy(alpha = 0.6F),
+                    modifier = Modifier.size(PlaceholderIconSize)
+                )
+            }
+        }
         Column(
-            modifier = Modifier
-                .fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Bottom,
             horizontalAlignment = Alignment.End,
         ) {
-            if (media.mediaType == MediaType.Video && metadata != null && duration.isNotEmpty()) {
+            if (media.mediaType == MediaType.Video && duration.isNotEmpty()) {
                 MediaTag(
                     text = duration,
                     fontFamily = DurationFontFamily,
                     fontWeight = FontWeight.Medium
                 )
+            }
+            if (showSize && sizeText.isNotEmpty()) {
+                MediaTag(text = sizeText)
             }
             if (showLabel) {
                 MediaTag(
@@ -181,47 +206,4 @@ private fun MediaTag(
         maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
     )
-}
-
-/**
- * 远程来源行：来源名 + 下方横向卡片列表（“第一分页”数据）。
- * 目前 WebDAV 尚未接入数据，列表为空时整行不展示。
- */
-@Composable
-fun RemoteSourceRow(
-    sourceName: String,
-    items: List<LMedia>,
-    modifier: Modifier = Modifier,
-    showLabel: Boolean = false,
-    onItemClick: (Int) -> Unit,
-) {
-    val density = LocalDensity.current
-    val slotWidthPx = remember(density) { with(density) { RemoteCardWidth.roundToPx() } }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-    ) {
-        Text(
-            text = sourceName,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            color = currentThemeColor().buttonText,
-            style = plainTextStyle(16.sp),
-            fontWeight = FontWeight.Bold,
-        )
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 12.dp)
-        ) {
-            itemsIndexed(items) { index, media ->
-                HomeMediaCard(
-                    media = media,
-                    slotWidthPx = slotWidthPx,
-                    modifier = Modifier.width(RemoteCardWidth),
-                    showLabel = showLabel,
-                    onClick = { onItemClick(index) }
-                )
-            }
-        }
-    }
 }

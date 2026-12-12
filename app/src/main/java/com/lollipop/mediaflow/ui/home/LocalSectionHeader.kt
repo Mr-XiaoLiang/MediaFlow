@@ -112,12 +112,3 @@ fun LocalSectionHeader(
     }
 }
 
-private fun sortIconRes(sort: MediaSort): Int {
-    return when (sort) {
-        MediaSort.DateDesc -> R.drawable.clock_arrow_down_24
-        MediaSort.DateAsc -> R.drawable.clock_arrow_up_24
-        MediaSort.NameDesc -> R.drawable.text_arrow_down_24
-        MediaSort.NameAsc -> R.drawable.text_arrow_up_24
-        MediaSort.Random -> R.drawable.shuffle_24
-    }
-}

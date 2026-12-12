@@ -297,7 +297,7 @@ private fun ComposePopupMenuItem(
             )
         }
         Text(
-            text = stringResource(item.titleRes),
+            text = item.titleText ?: stringResource(item.titleRes),
             style = MaterialTheme.typography.bodyLarge,
             color = themeColor.buttonText,
             maxLines = 1,

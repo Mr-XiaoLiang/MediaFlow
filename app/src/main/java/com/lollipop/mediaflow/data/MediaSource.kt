@@ -1,5 +1,6 @@
 package com.lollipop.mediaflow.data
 
+import android.content.Context
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -12,19 +13,20 @@ import com.lollipop.mediaflow.data.source.MediaCatalog
 import com.lollipop.mediaflow.data.source.MediaQuery
 import com.lollipop.mediaflow.data.source.MediaSnapshot
 import com.lollipop.mediaflow.data.source.MediaView
+import com.lollipop.mediaflow.data.source.RemoteEntry
 import com.lollipop.mediaflow.data.source.SourceId
+import com.lollipop.mediaflow.data.source.forHomeRow
 
 /**
  * 面向 UI 的「展示来源组」：分区 = (visibility, mediaType)。
  *
- * 内部不再持有数据副本，而是持有一组 [MediaView]：
- * - local 视图从 (Local, visibility) 的共享 Catalog 派生；
- * - remote 视图从已注册的远程来源派生（本期恒为空，预留 WebDAV）。
+ * - 本地：持有一个 [MediaView]，从 (Local, visibility) 的共享 Catalog 派生；
+ * - 远程：**不经过 Catalog**，直接观察各来源实例的根目录快照，每个来源一行。
  *
  * 参数（sort / scopeId）来自 [LocalState]，因此视频与图片各自独立；
- * 数据来自共享 Catalog，因此同源、只加载一份。
+ * 远程的排序来自各来源自己的 `sort`，与本地互不影响。
  *
- * UI 侧仍以普通 List 暴露，读取时订阅对应 State，触发按需重组。
+ * UI 侧以普通 List 暴露，读取时订阅对应 State，触发按需重组。
  */
 class MediaSource internal constructor(
     val visibility: MediaVisibility,
@@ -34,13 +36,6 @@ class MediaSource internal constructor(
     /** 本地来源的共享数据单元。 */
     private val localCatalog: MediaCatalog = MediaBackends.local.catalog(visibility)
 
-    /** 远程来源的共享数据单元：**观察**来源集合（运行期可变；本期为空，预留 WebDAV 等）。 */
-    private val remoteCatalogs: List<MediaCatalog> by derivedStateOf {
-        MediaBackends.remoteState.value.map { backend ->
-            backend.catalog(visibility)
-        }
-    }
-
     /** 本地视图：从 (Local, visibility) 的共享 Catalog 派生。 */
     private val localView: MediaView = MediaView(
         catalog = localCatalog,
@@ -48,38 +43,59 @@ class MediaSource internal constructor(
         scope = MediaBackends.viewScope
     )
 
-    /** 远程视图：**观察**来源集合（本期为空，预留 WebDAV 等远程来源）。 */
-    private val remoteViews: List<MediaView> by derivedStateOf {
-        remoteCatalogs.map { catalog ->
-            MediaView(
-                catalog = catalog,
-                queryProvider = { currentQuery() },
-                scope = MediaBackends.viewScope
-            )
-        }
-    }
-
     /** 本地展示列表。 */
     val local: List<LMedia> get() = localView.items.value
 
     /**
-     * 按来源取展示列表。
+     * 远程来源行：每个来源一行，顺序与来源列表一致。
      *
-     * 当前只有 Local；远程来源下个版本接入（届时按 [sourceId] 从各 `MediaView` 取）。
+     * 每行的条目按**本页媒体类型**过滤（文件夹始终保留），并采用「先媒体、后文件夹」的顺序。
+     * 运行期增删来源会自动生效（[MediaBackends.remoteState] 是 State）。
      */
-    fun bySource(sourceId: SourceId): List<LMedia> {
-        return when (sourceId) {
-            SourceId.Local -> local
-            else -> emptyList()
+    val remoteRows: List<RemoteRow> by derivedStateOf {
+        MediaBackends.remoteState(visibility).value.map { backend ->
+            RemoteRow(
+                sourceId = backend.sourceId,
+                protocolNameRes = backend.protocolNameRes,
+                alias = backend.alias,
+                folder = backend.root,
+                entries = backend.root.value.entries
+                    .filter { entry ->
+                        when (entry) {
+                            is RemoteEntry.Folder -> true
+                            is RemoteEntry.Media -> entry.media.mediaType == mediaType
+                        }
+                    }
+                    .forHomeRow(backend.sort.value)
+            )
         }
     }
 
-    /** 远程展示列表（本期恒为空）。 */
-    val webDAV: List<LMedia> get() {
-        if (remoteViews.isEmpty()) {
-            return emptyList()
+    /**
+     * 按来源取播放 / 浏览列表。
+     *
+     * - 本地：忽略 [folder]，返回本地投影；
+     * - 远程：返回该来源在 [folder] 目录下的媒体（已按来源排序），供播放页与侧栏使用。
+     */
+    fun bySource(sourceId: SourceId, folder: String = ""): List<LMedia> {
+        if (sourceId == SourceId.Local) {
+            return local
         }
-        return remoteViews.flatMap { it.items.value }
+        return MediaBackends.remoteSource(sourceId)?.mediaOf(folder, mediaType) ?: emptyList()
+    }
+
+    /**
+     * 打开某来源某目录前的数据准备。
+     *
+     * - 本地：从缓存投影（不扫描）；
+     * - 远程：缓存优先，未加载才联网。
+     */
+    suspend fun prepare(context: Context, sourceId: SourceId, folder: String) {
+        if (sourceId == SourceId.Local) {
+            SourceLoader.Local.fill(context, LocalState.of(visibility, mediaType))
+            return
+        }
+        MediaBackends.remoteSource(sourceId)?.ensureLoaded(context, folder)
     }
 
     /** 目录树（与 mediaType 无关，多视图共享同一份 Catalog 树）。 */
@@ -88,12 +104,11 @@ class MediaSource internal constructor(
     /**
      * 是否建议用户「添加来源或刷新」。
      *
-     * 名下来源里只要有「加载过但没有数据」（[MediaSnapshot.Empty]）的，就建议用户干预；
-     * 「还没有加载过」（[MediaSnapshot.Unloaded]）与「有数据」都属正常，不提示。
+     * 只看本地：远程目录为空是正常状态（空文件夹不是「没有来源」），
+     * 远程的错误由来源行与详情页各自展示。
      */
     val suggestAddSourceOrRefresh: State<Boolean> = derivedStateOf {
-        localCatalog.snapshot.value === MediaSnapshot.Empty ||
-            remoteCatalogs.any { it.snapshot.value === MediaSnapshot.Empty }
+        localCatalog.snapshot.value === MediaSnapshot.Empty
     }
 
     private fun currentQuery(): MediaQuery {

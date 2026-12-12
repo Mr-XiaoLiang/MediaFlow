@@ -2,6 +2,10 @@ package com.lollipop.mediaflow.page.play
 
 import android.net.Uri
 import android.os.Bundle
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -9,21 +13,25 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.lifecycle.lifecycleScope
 import com.lollipop.mediaflow.data.MediaSource
-import com.lollipop.mediaflow.data.SourceLoader
+import com.lollipop.mediaflow.data.source.MediaBackends
 import com.lollipop.mediaflow.data.local.ArchiveQuick
-import com.lollipop.mediaflow.data.local.LocalState
 import com.lollipop.mediaflow.data.LMedia
 import com.lollipop.mediaflow.data.local.MediaType
 import com.lollipop.mediaflow.page.flow.compose.FlowSidePanel
 import com.lollipop.mediaflow.page.flow.compose.photo.FlowPhotoPreview
 import com.lollipop.mediaflow.page.flow.compose.photo.PhotoFlowComposeScreen
+import com.lollipop.mediaflow.playback.SchemeDataSource
 import com.lollipop.mediaflow.tools.ArchiveHelper
 import com.lollipop.mediaflow.tools.MediaPlayLauncher
 import com.lollipop.mediaflow.tools.Preferences
 import com.lollipop.mediaflow.ui.BasicFlowComposeActivity
+import com.lollipop.mediaflow.ui.image.MediaImage
 import kotlinx.coroutines.launch
 
 /**
@@ -56,9 +64,10 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
         super.onCreate(savedInstanceState)
         mediaParams.onCreate(this, savedInstanceState)
         lifecycleScope.launch {
-            SourceLoader.Local.fill(
-                this@PhotoFlowComposeActivity,
-                LocalState.of(mediaParams.visibility, MediaType.Image)
+            MediaSource.of(mediaParams.visibility, MediaType.Image).prepare(
+                context = this@PhotoFlowComposeActivity,
+                sourceId = mediaParams.params.sourceId,
+                folder = mediaParams.params.folder
             )
         }
     }
@@ -78,7 +87,7 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
         val source = remember {
             MediaSource.of(mediaParams.visibility, MediaType.Image)
         }
-        val photos = source.bySource(mediaParams.params.sourceId)
+        val photos = source.bySource(mediaParams.params.sourceId, mediaParams.params.folder)
 
         LaunchedEffect(photos.size) {
             val lastIndex = photos.lastIndex
@@ -96,7 +105,8 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
             items = photos,
             initialIndex = mediaParams.currentPosition,
             // 与旧实现一致：归档按钮的显隐由「快速归档」偏好决定
-            isArchiveEnabled = Preferences.isQuickArchiveEnable.get(),
+            isArchiveEnabled = Preferences.isQuickArchiveEnable.get() &&
+                MediaBackends.archiver(mediaParams.params.sourceId) != null,
             scrollToIndex = scrollRequest.intValue,
             onScrollRequestHandled = { scrollRequest.intValue = NoScrollRequest },
             onIndexChanged = { index ->
@@ -107,8 +117,13 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
             // 预览交给 overlay 层：它位于脚手架之外，可覆盖侧栏且独占触摸。
             // 这里保存的是「读取函数」而非矩形快照——转屏不会重建本 Activity，
             // 预览层在组合期重新读取即可拿到新方向下的 item 矩形。
-            onPreview = { uri, ratio, originProvider ->
-                preview = PreviewParams(uri = uri, ratio = ratio, originProvider = originProvider)
+            onPreview = { media, ratio, originProvider ->
+                preview = PreviewParams(
+                    data = media.imageModel,
+                    uri = media.uri,
+                    ratio = ratio,
+                    originProvider = originProvider
+                )
             }
         )
     }
@@ -122,17 +137,28 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
     @Composable
     override fun Overlay() {
         val params = preview ?: return
-        FlowPhotoPreview(
-            uri = params.uri,
-            ratio = params.ratio,
-            // 组合期读取：item 在新方向下重新布局后，这里会拿到最新矩形并驱动预览层重组
-            origin = params.originProvider(),
-            onDismiss = { preview = null }
-        )
+        // 本地图片：沿用 SubsamplingScaleImageView（支持双指缩放 / 瓦片解码）。
+        // 远程图片：该 View 不支持带鉴权头的 HTTP 读取，退化为 Glide 整屏预览（无缩放）。
+        if (SchemeDataSource.isLocalScheme(params.uri)) {
+            FlowPhotoPreview(
+                uri = params.uri,
+                ratio = params.ratio,
+                // 组合期读取：item 在新方向下重新布局后，这里会拿到最新矩形并驱动预览层重组
+                origin = params.originProvider(),
+                onDismiss = { preview = null }
+            )
+        } else {
+            RemotePhotoPreview(
+                data = params.data,
+                onDismiss = { preview = null }
+            )
+        }
     }
 
     /** 整图预览的启动参数（源 item 的显示比例与完整矩形读取函数）。 */
     private data class PreviewParams(
+        /** 交给 Glide 的加载模型（本地为 Uri，远程为带鉴权头的 RemoteImage）。 */
+        val data: Any?,
         val uri: Uri,
         /** 源 item 的显示比例；`null` = 元数据未就绪（预览层退化为纯淡入）。 */
         val ratio: Float?,
@@ -147,7 +173,7 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
             MediaSource.of(mediaParams.visibility, MediaType.Image)
         }
         FlowSidePanel(
-            items = source.bySource(mediaParams.params.sourceId),
+            items = source.bySource(mediaParams.params.sourceId, mediaParams.params.folder),
             selectedIndex = currentIndex.intValue,
             onItemClick = { index -> scrollRequest.intValue = index }
         )
@@ -170,3 +196,25 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
 
 /** 无跳转请求。 */
 private const val NoScrollRequest = -1
+
+/**
+ * 远程图片的整图预览（无缩放）。
+ *
+ * `SubsamplingScaleImageView` 只接受本地 URI（无法携带鉴权头），因此远程图片退化为
+ * Glide 整屏预览：双击 / 双指缩放不支持，但浏览、返回与本地一致。
+ */
+@Composable
+private fun RemotePhotoPreview(data: Any?, onDismiss: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable(onClick = onDismiss)
+    ) {
+        MediaImage(
+            data = data,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}

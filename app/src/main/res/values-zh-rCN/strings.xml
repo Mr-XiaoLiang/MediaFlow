@@ -117,4 +117,38 @@
     <!-- Flow 页音量 / 亮度调节面板 -->
     <string name="label_volume">音量</string>
     <string name="label_brightness">亮度</string>
+
+    <!-- 远程来源（WebDAV 等） -->
+    <string name="remote_source_protocol_unknown">不支持的来源类型</string>
+    <string name="remote_source_duplicate">该来源已存在，请在列表中直接编辑</string>
+    <string name="remote_source_type_title">添加来源</string>
+    <string name="remote_source_add_title">添加%1$s</string>
+    <string name="remote_source_edit_title">编辑%1$s</string>
+    <string name="remote_source_alias">显示名称</string>
+    <string name="remote_source_error_alias">请填写显示名称</string>
+    <string name="remote_source_password_keep">留空表示不修改口令</string>
+    <string name="remote_source_test">测试连接</string>
+    <string name="remote_source_testing">正在测试连接…</string>
+    <string name="remote_source_test_ok">连接正常</string>
+    <string name="remote_source_test_failed">连接失败</string>
+    <string name="remote_source_save">保存</string>
+    <string name="remote_source_connecting">正在检测连接…</string>
+    <string name="remote_source_connected">连接正常</string>
+    <string name="remote_source_connect_failed">连接失败</string>
+    <string name="remote_source_loading">加载中…</string>
+    <string name="remote_source_load_failed">加载失败，点击重试</string>
+    <string name="remote_source_empty_folder">此文件夹为空</string>
+    <string name="remote_source_retry">重试</string>
+    <string name="remote_source_delete_title">删除来源</string>
+    <string name="remote_source_delete_message">确定删除「%1$s」吗？其缓存数据将一并清除。</string>
+    <string name="remote_source_delete_confirm">删除</string>
+    <string name="remote_source_cancel">取消</string>
+    <string name="remote_source_list_local">本地</string>
+    <string name="webdav_field_base_url">服务器地址</string>
+    <string name="webdav_field_username">用户名</string>
+    <string name="webdav_field_password">口令</string>
+    <string name="webdav_field_root_path">根目录</string>
+    <string name="webdav_error_base_url">请填写有效的 http:// 或 https:// 地址</string>
+    <string name="webdav_error_root_path">根目录必须是以 / 开头的绝对路径</string>
+    <string name="content_desc_back">返回</string>
 </resources>

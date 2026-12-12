@@ -20,7 +20,7 @@
             android:value="5" />
 
         <activity
-            android:name=".page.settings.RootUriManagerActivity"
+            android:name=".page.settings.SourceManagerActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false"
             android:theme="@style/Theme.MediaFlow" />
@@ -48,6 +48,20 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false"
             android:theme="@style/Theme.MediaFlow.Flow" />
+
+        <!-- 远程来源配置页（添加 / 编辑） -->
+        <activity
+            android:name=".page.settings.RemoteSourceEditActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:theme="@style/Theme.MediaFlow" />
+
+        <!-- 远程来源详情页（按目录浏览） -->
+        <activity
+            android:name=".page.remote.RemoteBrowseActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:exported="false"
+            android:theme="@style/Theme.MediaFlow" />
 
         <activity
             android:name=".page.settings.PreferencesActivity"

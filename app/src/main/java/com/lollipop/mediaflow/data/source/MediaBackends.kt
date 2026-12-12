@@ -13,44 +13,61 @@ import kotlinx.coroutines.SupervisorJob
  * 来源注册表。
  *
  * - [local]：本地来源，常驻；
- * - [remote]：远程来源（WebDAV 等）扩展点，本期**不提供任何实现与数据**，恒为空。
+ * - 远程来源：按**可见性分区**登记，由 [RemoteSourceStore] 在配置增删改时提交。
  *
- * 未来接入 WebDAV 时，实现 [MediaBackend]（可选地实现
- * [com.lollipop.mediaflow.data.remote.RemoteMediaBackend]）后在此注册即可，
- * 视图层与 UI 无需改动。
+ * 远程来源不再实现 [MediaBackend]：远程是「按目录懒加载」，与本地「拍平列表 + 目录树」
+ * 是两套模型（见方案 §3.5）。因此本表把两者分开存放，避免把本地语义带进远程。
  */
 object MediaBackends {
 
     /** 本地来源（唯一）。 */
     val local: MediaBackend = LocalMediaBackend
 
-    private val remoteStateImpl = mutableStateOf<List<MediaBackend>>(emptyList())
+    private val remoteStates = mapOf(
+        MediaVisibility.Public to mutableStateOf<List<RemoteMediaBackend>>(emptyList()),
+        MediaVisibility.Private to mutableStateOf<List<RemoteMediaBackend>>(emptyList())
+    )
+
+    /** 某分区的远程来源集合（可观察；运行期可变）。 */
+    fun remoteState(visibility: MediaVisibility): State<List<RemoteMediaBackend>> {
+        return remoteStates.getValue(visibility)
+    }
+
+    /** 某分区的远程来源列表。 */
+    fun remote(visibility: MediaVisibility): List<RemoteMediaBackend> {
+        return remoteStates.getValue(visibility).value
+    }
+
+    /** 由 [RemoteSourceStore] 提交（Main 线程调用）。 */
+    internal fun setRemote(visibility: MediaVisibility, backends: List<RemoteMediaBackend>) {
+        remoteStates.getValue(visibility).value = backends
+    }
+
+    /** 按来源标识定位远程实例；未注册返回 null。 */
+    fun remoteSource(sourceId: SourceId): RemoteMediaBackend? {
+        if (sourceId !is SourceId.Remote) {
+            return null
+        }
+        for (visibility in MediaVisibility.entries) {
+            remote(visibility).firstOrNull { it.sourceId == sourceId }?.let { return it }
+        }
+        return null
+    }
 
     /**
-     * 远程来源集合（可观察；运行期可变，来源增删在此提交）。
+     * 按 [SourceId] 定位本地来源，未注册返回 null。
      *
-     * 本版本恒为空；[com.lollipop.mediaflow.data.MediaSource] 依赖它观察来源变化
-     * （接线就位，下个版本验证）。
-     */
-    val remoteState: State<List<MediaBackend>> get() = remoteStateImpl
-
-    /** 远程来源列表。预留位置，当前为空。 */
-    fun remote(): List<MediaBackend> = remoteStateImpl.value
-
-    /**
-     * 按 [SourceId] 定位来源后端，未注册返回 null。
-     *
-     * 供「以来源为参数」的入口（如播放页经 intent 携带的 [SourceId]）解析实际来源，
-     * 避免调用方默认自己一定来自 [local]。
+     * 远程来源不走本方法（见 [remoteSource]）；保留本方法是为了让归档等
+     * 「只支持本地」的入口保持显式。
      */
     fun find(sourceId: SourceId): MediaBackend? {
         if (sourceId == local.sourceId) {
             return local
         }
-        return remote().firstOrNull { it.sourceId == sourceId }
+        return null
     }
 
-    /** 按 (来源, 可见性) 取共享数据单元；来源未注册返回 null。 */
+    /** 按 (来源, 可见性) 取共享数据单元；仅本地有该模型。 */
     fun catalog(sourceId: SourceId, visibility: MediaVisibility): MediaCatalog? {
         return find(sourceId)?.catalog(visibility)
     }
@@ -58,8 +75,8 @@ object MediaBackends {
     /**
      * 按来源取归档能力；来源未注册返回 null。
      *
-     * 归档由该来源的 [ArchiveBackend] 承担：调用方只交出「条目 + 归档点」，
-     * 不关心底层协议（本地 SAF / 远程 WebDAV 等）。远程来源下个版本接入。
+     * 本轮远程不提供归档（`ArchiveBackend` 的远程实现留到归档多来源阶段），
+     * 因此远程条目在播放页不展示归档入口。
      */
     fun archiver(sourceId: SourceId): ArchiveBackend? {
         return when (sourceId) {

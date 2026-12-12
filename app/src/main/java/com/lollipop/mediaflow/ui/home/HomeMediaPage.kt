@@ -57,6 +57,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.lollipop.mediaflow.R
 import com.lollipop.mediaflow.data.SourceLoader
 import com.lollipop.mediaflow.data.common.MediaSort
+import com.lollipop.mediaflow.data.source.MediaBackends
+import com.lollipop.mediaflow.data.source.RemoteEntry
+import com.lollipop.mediaflow.data.source.SourceId
 import com.lollipop.mediaflow.tools.Preferences
 import com.lollipop.mediaflow.ui.HomePage
 import com.lollipop.mediaflow.ui.home.gesture.HomeGestureHost
@@ -82,6 +85,12 @@ interface HomePageActions {
     fun onFolderSelect(page: HomePage)
     fun onMenuAction(page: HomePage, tag: String)
     fun onAddSource(page: HomePage)
+
+    /** 点击远程来源标题：进入详情页（该来源的根目录）。 */
+    fun onRemoteTitleClick(page: HomePage, sourceId: SourceId)
+
+    /** 点击远程条目：文件夹进入详情页并打开该目录；媒体进入详情页后自动播放。 */
+    fun onRemoteEntryClick(page: HomePage, sourceId: SourceId, entry: RemoteEntry)
 }
 
 /**
@@ -153,18 +162,22 @@ fun HomeMediaPage(
     val state = page.localState
     val source = page.source
     val mediaList = source.local
-    val remoteList = source.webDAV
+    val remoteRows = source.remoteRows
     // 列表只管「有数据 / 没数据」；是否提示用户，交给这个派生值（加载过但没有数据时为真）。
     val needAddSource by source.suggestAddSourceOrRefresh
 
-    // 刷新状态：只喂下拉刷新指示器。
+    // 刷新状态：只喂下拉刷新指示器（本地或任一远程根目录在加载都算）。
     val isLoading by state.isLoading
+    val isRemoteLoading = remoteRows.any { it.folder.value.isLoading }
 
     val reloadTickState = remember { mutableIntStateOf(0) }
     val refreshRequested = remember { mutableStateOf(false) }
     val reloadTick = reloadTickState.intValue
     val showLabel = remember(reloadTick) {
         Preferences.isDisplayLabelInList.get()
+    }
+    val showSize = remember(reloadTick) {
+        Preferences.isDisplaySizeInList.get()
     }
 
     // 列数与原 View 版一致：按窗口宽度除以 150dp 四舍五入，限制在 1..5 列
@@ -202,9 +215,9 @@ fun HomeMediaPage(
     val gridState = rememberLazyStaggeredGridState()
     val refreshState = rememberPullToRefreshState()
 
-    // 媒体条目之前的头部条目数（Slogan / 远程行 / Local 标题行）：
+    // 媒体条目之前的头部条目数（远程行 / Local 标题行）：
     // 返回定位与右侧快速定位拖拽条都要用它把「列表索引」换算成「第 N 项」。
-    val headerCount = FIXED_HEADER_ITEM_COUNT + if (remoteList.isEmpty()) 0 else 1
+    val headerCount = FIXED_HEADER_ITEM_COUNT + remoteRows.size
 
     // 右侧快速定位拖拽条：**只绘制**，手势由首页手势容器按「位置 + 优先级 + 方向」分发。
     // 早期版本让它自己挂 `pointerInput`，因此整体遮住了标题行右侧的排序 / 文件夹按钮
@@ -224,13 +237,17 @@ fun HomeMediaPage(
         rightInset = scrollerRightInset,
     )
 
-    // 每次回到前台：刷新偏好（Slogan / 标签开关）并从缓存投影一次数据
+    // 每次回到前台：刷新偏好（Slogan / 标签 / 体积开关）并从缓存投影一次数据
     val lifecycleOwner = remember(view) { view.findViewTreeLifecycleOwner() }
     LaunchedEffect(lifecycleOwner, state) {
         val owner = lifecycleOwner ?: return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             reloadTickState.intValue++
             SourceLoader.Local.fill(context, state)
+            // 远程根目录：缓存优先（首页多个分页会同时触发，由缓存层合并）。
+            MediaBackends.remote(state.visibility).forEach { backend ->
+                backend.ensureLoaded(context, backend.rootPath)
+            }
             if (source.local.isEmpty() && !refreshRequested.value) {
                 refreshRequested.value = true
                 SourceLoader.Local.refresh(context, state)
@@ -317,7 +334,7 @@ fun HomeMediaPage(
     }
 
     PullToRefreshBox(
-        isRefreshing = isLoading,
+        isRefreshing = isLoading || isRemoteLoading,
         state = refreshState,
         contentAlignment = Alignment.TopCenter,
         indicator = {
@@ -326,7 +343,7 @@ fun HomeMediaPage(
             val themeColor = currentThemeColor()
             PullToRefreshDefaults.LoadingIndicator(
                 state = refreshState,
-                isRefreshing = isLoading,
+                isRefreshing = isLoading || isRemoteLoading,
                 containerColor = themeColor.buttonBackground,
                 color = themeColor.buttonSlider,
                 modifier = Modifier.scale(PullToRefreshIndicatorScale)
@@ -335,6 +352,10 @@ fun HomeMediaPage(
         onRefresh = {
             scope.launch {
                 SourceLoader.Local.refresh(context, state)
+                // 远程：下拉刷新强制重取根目录（缓存层做在途合并）。
+                MediaBackends.remote(state.visibility).forEach { backend ->
+                    backend.refresh(context)
+                }
             }
         },
         modifier = modifier.fillMaxSize()
@@ -356,13 +377,21 @@ fun HomeMediaPage(
                 contentPadding = contentPadding,
                 verticalItemSpacing = 0.dp
             ) {
-                if (remoteList.isNotEmpty()) {
-                    item(span = StaggeredGridItemSpan.FullLine, key = "remote") {
+                remoteRows.forEach { row ->
+                    item(span = StaggeredGridItemSpan.FullLine, key = "remote_${row.sourceId.key}") {
                         RemoteSourceRow(
-                            sourceName = stringResource(R.string.source_webdav),
-                            items = remoteList,
+                            row = row,
                             showLabel = showLabel,
-                            onItemClick = { actions.onMediaClick(page, it) }
+                            showSize = showSize,
+                            onTitleClick = { actions.onRemoteTitleClick(page, row.sourceId) },
+                            onEntryClick = { entry ->
+                                actions.onRemoteEntryClick(page, row.sourceId, entry)
+                            },
+                            onRetry = {
+                                scope.launch {
+                                    MediaBackends.remoteSource(row.sourceId)?.refresh(context)
+                                }
+                            }
                         )
                     }
                 }
@@ -374,7 +403,7 @@ fun HomeMediaPage(
                     )
                 }
                 // 没数据 + 建议干预 → 提示添加来源 / 刷新；否则（还没加载过）保持空白。
-                if (mediaList.isEmpty() && remoteList.isEmpty() && needAddSource) {
+                if (mediaList.isEmpty() && remoteRows.isEmpty() && needAddSource) {
                     item(span = StaggeredGridItemSpan.FullLine, key = "empty") {
                         EmptyMediaView(
                             onAddSource = { actions.onAddSource(page) }
@@ -389,6 +418,7 @@ fun HomeMediaPage(
                         media = mediaList[index],
                         slotWidthPx = cardSlotWidthPx,
                         showLabel = showLabel,
+                        showSize = showSize,
                         onClick = { actions.onMediaClick(page, index) }
                     )
                 }

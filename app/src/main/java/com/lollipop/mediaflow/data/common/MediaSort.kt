@@ -1,11 +1,10 @@
 package com.lollipop.mediaflow.data.common
 
-import com.lollipop.mediaflow.data.LMedia
-
 /**
- * 媒体排序（跨来源通用，基于 LMedia 契约）。
- * 从 local/MediaSort 迁移并解耦：原实现绑定 MediaInfo.File，现改为基于 LMedia，
- * 使 Local / WebDAV / Jellyfin 等来源均可复用。
+ * 媒体排序（跨来源通用，基于 [Sortable] 契约）。
+ *
+ * 入参是 [Sortable] 而非 `LMedia`：远程文件夹同样参与排序（首页行与详情页），
+ * 但它不是媒体。`LMedia` 已继承 [Sortable]，因此既有调用方（如 `MediaView`）无需改动。
  */
 sealed class MediaSort(val key: String) {
 
@@ -20,36 +19,39 @@ sealed class MediaSort(val key: String) {
                 else -> null
             }
         }
+
+        /** 详情页提供的四项（不含随机）。 */
+        val browseOptions: List<MediaSort> = listOf(NameAsc, NameDesc, DateAsc, DateDesc)
     }
 
-    abstract fun sort(fileList: ArrayList<out LMedia>)
+    abstract fun sort(fileList: ArrayList<out Sortable>)
 
     object DateAsc : MediaSort(key = "date_asc") {
-        override fun sort(fileList: ArrayList<out LMedia>) {
+        override fun sort(fileList: ArrayList<out Sortable>) {
             fileList.sortBy { it.lastModified }
         }
     }
 
     object NameAsc : MediaSort(key = "name_asc") {
-        override fun sort(fileList: ArrayList<out LMedia>) {
+        override fun sort(fileList: ArrayList<out Sortable>) {
             fileList.sortBy { it.name }
         }
     }
 
     object DateDesc : MediaSort(key = "date_desc") {
-        override fun sort(fileList: ArrayList<out LMedia>) {
+        override fun sort(fileList: ArrayList<out Sortable>) {
             fileList.sortByDescending { it.lastModified }
         }
     }
 
     object NameDesc : MediaSort(key = "name_desc") {
-        override fun sort(fileList: ArrayList<out LMedia>) {
+        override fun sort(fileList: ArrayList<out Sortable>) {
             fileList.sortByDescending { it.name }
         }
     }
 
     object Random : MediaSort(key = "random") {
-        override fun sort(fileList: ArrayList<out LMedia>) {
+        override fun sort(fileList: ArrayList<out Sortable>) {
             fileList.shuffle()
         }
     }

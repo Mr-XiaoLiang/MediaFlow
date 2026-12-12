@@ -5,9 +5,11 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import com.lollipop.mediaflow.data.source.RemoteAuth
 import java.io.File
 
 /**
@@ -56,9 +58,17 @@ object FlowMediaCache {
      */
     @Synchronized
     fun cacheDataSourceFactory(context: Context): CacheDataSource.Factory {
+        // 上游再包一层 ResolvingDataSource：按 URI 追加远程来源的鉴权头。
+        // 只对已注册来源的地址生效（见 RemoteAuth），其它 URL 原样放行。
+        val upstream = ResolvingDataSource.Factory(
+            DefaultDataSource.Factory(context),
+            ResolvingDataSource.Resolver { spec ->
+                RemoteAuth.headersFor(spec.uri)?.let { spec.withAdditionalHeaders(it) } ?: spec
+            }
+        )
         return CacheDataSource.Factory()
             .setCache(get(context))
-            .setUpstreamDataSourceFactory(DefaultDataSource.Factory(context))
+            .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_BLOCK_ON_CACHE)
     }
 

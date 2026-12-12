@@ -160,4 +160,8 @@
     <string name="label_feature_guide">功能帮助</string>
     <string name="summary_feature_guide">清空引导记录，再次进入对应页面时将重新展示引导提示</string>
     <string name="summary_feature_guide_reset">已重置，返回对应页面时将重新展示引导提示</string>
+
+    <!-- 首页：卡片体积 -->
+    <string name="label_display_size_in_list">显示体积</string>
+    <string name="summary_display_size_in_list">开启后，将会在首页的媒体卡片上展示文件体积</string>
 </resources>

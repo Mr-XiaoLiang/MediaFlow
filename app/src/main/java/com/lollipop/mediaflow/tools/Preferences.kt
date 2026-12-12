@@ -210,6 +210,13 @@ object Preferences : PreferencesBasic() {
     }
 
     /**
+     * 在媒体卡片上是否显示体积角标（本地与远程一致，默认开启）
+     */
+    val isDisplaySizeInList by lazy {
+        BooleanItem(name = "isDisplaySizeInList", true)
+    }
+
+    /**
      * 是否开启再次锁定
      */
     val isRelockEnable by lazy {

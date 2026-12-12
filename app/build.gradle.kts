@@ -58,6 +58,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    testOptions {
+        // 纯 JVM 单测：未调用的 Android 方法返回默认值，避免 "not mocked" 直接失败。
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -73,6 +77,9 @@ dependencies {
     implementation(libs.flexbox)
     implementation(libs.okhttp)
     implementation(libs.androidx.biometric)
+
+    // WebDAV 客户端（独立模块：Kotlin 化、零反射，见 plans/WebDavModernization.md）
+    implementation(project(":webDAV"))
 
     // Compose
     implementation(platform(libs.androidx.compose.bom))
@@ -117,4 +124,8 @@ dependencies {
 
     // 列表拖拽排序（排序助手：与现有上下箭头按钮并存）
     implementation(libs.reorderable)
+
+    // JVM 单测（远程路径 / 排序 / 时长解析等纯逻辑）
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlin.test)
 }

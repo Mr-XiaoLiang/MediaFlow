@@ -78,7 +78,7 @@ fun PhotoFlowComposeScreen(
      *   这里刻意传「读取函数」而不是矩形快照：转屏后 Activity 不重建，但 item 会按新方向重新
      *   布局，预览层每次组合都取到最新矩形，进出场动画才不会沿用旧方向的坐标。
      */
-    onPreview: (uri: Uri, ratio: Float?, originProvider: () -> Rect) -> Unit = { _, _, _ -> }
+    onPreview: (media: LMedia, ratio: Float?, originProvider: () -> Rect) -> Unit = { _, _, _ -> }
 ) {
     if (items.isEmpty()) {
         return
@@ -126,7 +126,7 @@ fun PhotoFlowComposeScreen(
                 media = media,
                 isArchiveEnabled = isArchiveEnabled,
                 onClick = { ratio, originProvider ->
-                    onPreview(media.uri, ratio, originProvider)
+                    onPreview(media, ratio, originProvider)
                 },
                 onArchiveClick = { onArchiveClick(media) }
             )
@@ -175,7 +175,7 @@ private fun FlowPhotoItem(
             )
     ) {
         MediaImage(
-            data = media.uri,
+            data = media.imageModel,
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize()
         )
