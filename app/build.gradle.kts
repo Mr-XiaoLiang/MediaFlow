@@ -19,8 +19,8 @@ android {
         applicationId = "com.lollipop.mediaflow"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3_00_01
-        versionName = "3.0.1"
+        versionCode = 3_01_00
+        versionName = "3.1.0"
     }
 
     buildTypes {
