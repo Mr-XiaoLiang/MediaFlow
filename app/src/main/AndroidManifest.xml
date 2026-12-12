@@ -14,6 +14,11 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.MediaFlow">
+        <!--   小米 Mix Flip 的外屏显示属性支持     -->
+        <property
+            android:name="miui.continuity.policy"
+            android:value="5" />
+
         <activity
             android:name=".page.settings.RootUriManagerActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
