@@ -52,6 +52,8 @@ android {
 
             // 增加版本名后缀，方便在 App 内查看版本
             versionNameSuffix = ".beta.${System.currentTimeMillis().toString(16).uppercase()}"
+
+            matchingFallbacks += listOf("release")
         }
     }
     compileOptions {
