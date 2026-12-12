@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,9 +34,9 @@ import com.lollipop.mediaflow.data.source.RemoteSourceConfig
 import com.lollipop.mediaflow.data.source.RemoteSourceException
 import com.lollipop.mediaflow.data.source.RemoteSourceProtocol
 import com.lollipop.mediaflow.data.source.RemoteSourceStore
+import com.lollipop.mediaflow.tools.LocalNetworkPermission
 import com.lollipop.mediaflow.tools.TaskResult
 import com.lollipop.mediaflow.ui.BasicComposeActivity
-import com.lollipop.mediaflow.ui.PreferencesDivider
 import com.lollipop.mediaflow.ui.PreferencesGroup
 import com.lollipop.mediaflow.ui.PreferencesTextField
 import com.lollipop.mediaflow.ui.home.plainTextStyle
@@ -104,6 +105,21 @@ class RemoteSourceEditActivity : BasicComposeActivity() {
 
     private val testingState = mutableStateOf(false)
 
+    /** 等待本地网络权限授予后再执行的动作（测试连接 / 保存）。 */
+    private var pendingLocalNetworkAction: (() -> Unit)? = null
+
+    private val localNetworkLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingLocalNetworkAction
+        pendingLocalNetworkAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            errorState.value = getString(R.string.remote_source_local_network_denied)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         visibility = MediaVisibility.findByKey(intent.getStringExtra(EXTRA_VISIBILITY).orEmpty())
@@ -117,6 +133,10 @@ class RemoteSourceEditActivity : BasicComposeActivity() {
         ready = true
         editingId = intent.getStringExtra(EXTRA_SOURCE_ID).orEmpty()
         prefill()
+        // 远程来源多在局域网内：进入配置页即申请本地网络权限，避免测试连接时才失败。
+        if (!LocalNetworkPermission.isGranted(this)) {
+            localNetworkLauncher.launch(LocalNetworkPermission.PERMISSION)
+        }
     }
 
     private fun prefill() {
@@ -163,6 +183,19 @@ class RemoteSourceEditActivity : BasicComposeActivity() {
     }
 
     private fun save() {
+        ensureLocalNetwork { doSave() }
+    }
+
+    private fun ensureLocalNetwork(action: () -> Unit) {
+        if (LocalNetworkPermission.isGranted(this)) {
+            action()
+            return
+        }
+        pendingLocalNetworkAction = action
+        localNetworkLauncher.launch(LocalNetworkPermission.PERMISSION)
+    }
+
+    private fun doSave() {
         errorState.value = null
         testResultState.value = null
         if (aliasState.value.isBlank()) {
@@ -186,6 +219,10 @@ class RemoteSourceEditActivity : BasicComposeActivity() {
         if (testingState.value) {
             return
         }
+        ensureLocalNetwork { doTestConnection() }
+    }
+
+    private fun doTestConnection() {
         errorState.value = null
         testResultState.value = null
         testingState.value = true
@@ -238,20 +275,15 @@ class RemoteSourceEditActivity : BasicComposeActivity() {
                         placeholder = protocolName
                     )
                     protocol.fields.forEach { field ->
-                        PreferencesDivider()
                         PreferencesTextField(
                             name = stringResource(field.labelRes),
                             value = valuesState[field.key].orEmpty(),
                             onValueChange = { valuesState[field.key] = it },
                             isPassword = field.kind == RemoteField.Kind.Password,
-                            placeholder = when {
-                                field.kind == RemoteField.Kind.Password && editingId.isNotEmpty() ->
-                                    stringResource(R.string.remote_source_password_keep)
-
-                                field.kind == RemoteField.Kind.Password ->
-                                    stringResource(R.string.remote_source_password_keep)
-
-                                else -> field.defaultValue
+                            placeholder = if (field.kind == RemoteField.Kind.Password) {
+                                stringResource(R.string.remote_source_password_keep)
+                            } else {
+                                field.defaultValue
                             }
                         )
                     }

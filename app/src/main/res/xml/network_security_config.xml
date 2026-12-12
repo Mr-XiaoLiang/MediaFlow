@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        WebDAV / 媒体地址由用户自行填写，常见于局域网明文 HTTP（如 dufs、Nextcloud 的 http 端口）。
+        应用默认（targetSdk >= 28）禁止明文请求，这里统一放行；HTTPS 的证书校验不受影响。
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

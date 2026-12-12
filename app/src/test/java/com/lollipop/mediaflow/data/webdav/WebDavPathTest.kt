@@ -42,6 +42,21 @@ class WebDavPathTest {
     }
 
     @Test
+    fun nameOf_decodesPercentEncodedSegment() {
+        assertEquals("相片", WebDavPath.nameOf("/%E7%9B%B8%E7%89%87"))
+        assertEquals("相片", WebDavPath.nameOf("/a/%E7%9B%B8%E7%89%87/"))
+        assertEquals("a b", WebDavPath.nameOf("/a%20b"))
+    }
+
+    @Test
+    fun nameOf_keepsLiteralPlusAndInvalidSequences() {
+        // 路径里的 `+` 是字面量，不能按 URLDecoder 的规则变成空格。
+        assertEquals("a+b", WebDavPath.nameOf("/a+b"))
+        assertEquals("100%", WebDavPath.nameOf("/100%"))
+        assertEquals("%ZZ", WebDavPath.nameOf("/%ZZ"))
+    }
+
+    @Test
     fun ancestors_stopsAtBoundary() {
         assertEquals(
             listOf("/media/2024/01", "/media/2024", "/media"),

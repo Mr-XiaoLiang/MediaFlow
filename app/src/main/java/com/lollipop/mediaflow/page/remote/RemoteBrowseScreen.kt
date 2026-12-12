@@ -95,6 +95,7 @@ fun RemoteBrowseScreen(
     innerPadding: PaddingValues,
     backend: RemoteMediaBackend,
     path: String,
+    mediaType: MediaType,
     autoPlay: String?,
     onPathChange: (String) -> Unit,
     onAutoPlayConsumed: () -> Unit,
@@ -109,7 +110,17 @@ fun RemoteBrowseScreen(
 
     val folder = backend.folder(path).value
     val sort = backend.sort.value
-    val entries = remember(folder, sort) { folder.entries.forBrowse(sort) }
+    // 与首页入口分页一致：文件夹始终展示，媒体只保留该分页的类型。
+    val entries = remember(folder, sort, mediaType) {
+        folder.entries
+            .filter { entry ->
+                when (entry) {
+                    is RemoteEntry.Folder -> true
+                    is RemoteEntry.Media -> entry.media.mediaType == mediaType
+                }
+            }
+            .forBrowse(sort)
+    }
 
     val showSize by remember { Preferences.isDisplaySizeInList.state }
     val showLabel by remember { Preferences.isDisplayLabelInList.state }

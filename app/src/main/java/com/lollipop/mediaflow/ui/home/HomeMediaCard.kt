@@ -11,10 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -27,13 +24,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.lollipop.mediaflow.R
 import com.lollipop.mediaflow.data.LMedia
 import com.lollipop.mediaflow.data.local.MediaInfo
@@ -59,8 +55,9 @@ private val DurationFontFamily = FontFamily(
 /** 卡片四周的内边距：封面实际显示区域 = 列宽 - 2 × 本值。 */
 private val CardPadding = 4.dp
 
-/** 无封面时的占位图标尺寸。 */
-private val PlaceholderIconSize = 36.dp
+/** 无封面（远程视频）与文件夹卡片共用的占位图标尺寸，保证两类卡片同一视觉量级。 */
+internal val CardPlaceholderIconSize = 56.dp
+private val VideoPlaceholderCornerRadius = 16.dp
 
 @Composable
 fun HomeMediaCard(
@@ -130,16 +127,20 @@ fun HomeMediaCard(
                 targetSize = thumbnailSize,
             )
         } else {
-            // 无可用封面（如远程视频）：统一占位，不发起加载。
+            // 无可用封面（远程视频）：用品牌前景图标占位，不发起加载。
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.PlayArrow,
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
                     contentDescription = null,
-                    tint = themeColor.buttonText.copy(alpha = 0.6F),
-                    modifier = Modifier.size(PlaceholderIconSize)
+                    // 与文件夹图标同一套不透明主题色，避免深浅色下出现「箭头更浅」。
+                    tint = themeColor.buttonText,
+                    modifier = Modifier
+                        .size(CardPlaceholderIconSize)
+                        // launcher 前景是方形矢量，裁成圆角后才与卡片风格一致。
+                        .clip(RoundedCornerShape(VideoPlaceholderCornerRadius))
                 )
             }
         }
@@ -149,17 +150,17 @@ fun HomeMediaCard(
             horizontalAlignment = Alignment.End,
         ) {
             if (media.mediaType == MediaType.Video && duration.isNotEmpty()) {
-                MediaTag(
+                MediaCardTag(
                     text = duration,
                     fontFamily = DurationFontFamily,
                     fontWeight = FontWeight.Medium
                 )
             }
             if (showSize && sizeText.isNotEmpty()) {
-                MediaTag(text = sizeText)
+                MediaCardTag(text = sizeText)
             }
             if (showLabel) {
-                MediaTag(
+                MediaCardTag(
                     text = media.name,
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth()
@@ -180,30 +181,4 @@ private fun thumbnailSizeFor(slotWidthPx: Int, ratio: Float, density: Float): In
     val width = (slotWidthPx - paddingPx * 2F).roundToInt().coerceAtLeast(1)
     val height = (width / ratio).roundToInt().coerceAtLeast(1)
     return IntSize(width, height)
-}
-
-@Composable
-private fun MediaTag(
-    text: String,
-    modifier: Modifier = Modifier,
-    maxLines: Int = 1,
-    fontFamily: FontFamily? = null,
-    fontWeight: FontWeight? = null,
-) {
-    val themeColor = currentThemeColor()
-    Text(
-        text = text,
-        modifier = modifier
-            .padding(start = 3.dp, end = 3.dp, bottom = 3.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(themeColor.buttonBackground)
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-        color = themeColor.buttonText,
-        // 用 TextView 的度量，避免继承 BodyLarge 的 24sp 行高 / 0.5sp 字距
-        style = plainTextStyle(11.sp),
-        fontFamily = fontFamily,
-        fontWeight = fontWeight,
-        maxLines = maxLines,
-        overflow = TextOverflow.Ellipsis,
-    )
 }

@@ -1,5 +1,7 @@
 package com.lollipop.mediaflow.data.webdav
 
+import java.io.ByteArrayOutputStream
+
 /**
  * WebDAV 路径工具。
  *
@@ -58,13 +60,46 @@ object WebDavPath {
         }
     }
 
-    /** 末段名称；根返回 `/`。 */
+    /**
+     * 末段名称（**已解码**，用于展示）；根返回 `/`。
+     *
+     * 浏览路径是编码形式（`/相片` → `/%E7%9B%B8%E7%89%87`），直接取末段会把 `%E7%9B%B8…`
+     * 显示到标题上。这里做一次百分号解码，只影响展示，不影响路径比较与请求拼接。
+     */
     fun nameOf(path: String): String {
         val id = normalizeId(path)
         if (id == "/") {
             return "/"
         }
-        return id.substring(id.lastIndexOf('/') + 1)
+        return decodeSegment(id.substring(id.lastIndexOf('/') + 1))
+    }
+
+    /**
+     * 百分号解码（UTF-8）。
+     *
+     * 不用 `java.net.URLDecoder`：它会把 `+` 当成空格，而路径里的 `+` 是字面量。
+     * 非法的 `%` 序列原样保留（宁可不解码，也不抛异常）。
+     */
+    internal fun decodeSegment(raw: String): String {
+        if ('%' !in raw) {
+            return raw
+        }
+        val bytes = ByteArrayOutputStream(raw.length)
+        var index = 0
+        while (index < raw.length) {
+            val current = raw[index]
+            if (current == '%' && index + 2 < raw.length) {
+                val value = raw.substring(index + 1, index + 3).toIntOrNull(16)
+                if (value != null) {
+                    bytes.write(value)
+                    index += 3
+                    continue
+                }
+            }
+            bytes.write(current.toString().toByteArray(Charsets.UTF_8))
+            index++
+        }
+        return bytes.toString("UTF-8")
     }
 
     /**

@@ -86,8 +86,8 @@ interface HomePageActions {
     fun onMenuAction(page: HomePage, tag: String)
     fun onAddSource(page: HomePage)
 
-    /** 点击远程来源标题：进入详情页（该来源的根目录）。 */
-    fun onRemoteTitleClick(page: HomePage, sourceId: SourceId)
+    /** 点击远程来源行（标题或行内空白）：进入详情页（该来源的根目录）。 */
+    fun onRemoteRootClick(page: HomePage, sourceId: SourceId)
 
     /** 点击远程条目：文件夹进入详情页并打开该目录；媒体进入详情页后自动播放。 */
     fun onRemoteEntryClick(page: HomePage, sourceId: SourceId, entry: RemoteEntry)
@@ -383,7 +383,7 @@ fun HomeMediaPage(
                             row = row,
                             showLabel = showLabel,
                             showSize = showSize,
-                            onTitleClick = { actions.onRemoteTitleClick(page, row.sourceId) },
+                            onRootClick = { actions.onRemoteRootClick(page, row.sourceId) },
                             onEntryClick = { entry ->
                                 actions.onRemoteEntryClick(page, row.sourceId, entry)
                             },

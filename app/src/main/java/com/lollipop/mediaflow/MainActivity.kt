@@ -1,13 +1,17 @@
 package com.lollipop.mediaflow
 
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.lifecycleScope
 import com.lollipop.mediaflow.tools.BiometricAuthHelper
+import androidx.compose.runtime.snapshotFlow
 import com.lollipop.mediaflow.data.SourceLoader
 import com.lollipop.mediaflow.data.local.MediaDirectoryTree
+import com.lollipop.mediaflow.data.source.MediaBackends
 import com.lollipop.mediaflow.data.source.RemoteEntry
+import com.lollipop.mediaflow.data.source.RemoteSourceStore
 import com.lollipop.mediaflow.data.source.SourceId
 import com.lollipop.mediaflow.page.archive.ArchiveRenameActivity
 import com.lollipop.mediaflow.page.remote.RemoteBrowseActivity
@@ -16,6 +20,7 @@ import com.lollipop.mediaflow.page.settings.SourceManagerActivity
 import com.lollipop.mediaflow.page.sort.SortAssistantActivity
 import com.lollipop.mediaflow.page.tools.VideoDuplicateFinderActivity
 import com.lollipop.mediaflow.tools.MediaIndex
+import com.lollipop.mediaflow.tools.LocalNetworkPermission
 import com.lollipop.mediaflow.tools.MediaPlayLauncher
 import com.lollipop.mediaflow.tools.Preferences
 import com.lollipop.mediaflow.tools.PrivacyLock
@@ -28,6 +33,7 @@ import com.lollipop.mediaflow.ui.home.HomePageActions
 import com.lollipop.mediaflow.ui.home.HomeScreen
 import com.lollipop.mediaflow.ui.home.HomeScrollBus
 import com.lollipop.mediaflow.ui.home.menu.HomeMenuKeys
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -48,6 +54,20 @@ class MainActivity : BasicComposeActivity(), HomePageActions,
 
     private val privateLockController = PrivacyLock.controller(::filterPrivacyLock)
 
+    /**
+     * 本地网络权限：Android 16+ 访问局域网内的远程来源需要该运行时权限。
+     * 授予后强制重建来源实例，让之前挂起的连接改为重新发起。
+     */
+    private val localNetworkLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            lifecycleScope.launch {
+                RemoteSourceStore.reload(this@MainActivity)
+            }
+        }
+    }
+
     private val playLauncher by lazy {
         MediaPlayLauncher { result ->
             if (result != null) {
@@ -59,6 +79,7 @@ class MainActivity : BasicComposeActivity(), HomePageActions,
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         playLauncher.register(this)
+        ensureLocalNetworkPermission()
         checkUpdate()
     }
 
@@ -75,6 +96,21 @@ class MainActivity : BasicComposeActivity(), HomePageActions,
     override fun onResume() {
         super.onResume()
         isPrivacyLockBiometric = PrivacyLock.isPrivateLockBiometric(this)
+    }
+
+    /** 存在远程来源且尚未授权时申请一次（无远程来源则完全不打扰）。 */
+    private fun ensureLocalNetworkPermission() {
+        if (LocalNetworkPermission.isGranted(this)) {
+            return
+        }
+        lifecycleScope.launch {
+            val hasRemote = snapshotFlow { RemoteSourceStore.sources.value.isNotEmpty() }
+                .first { it }
+            if (!hasRemote || LocalNetworkPermission.isGranted(this@MainActivity)) {
+                return@launch
+            }
+            localNetworkLauncher.launch(LocalNetworkPermission.PERMISSION)
+        }
     }
 
     private fun checkUpdate() {
@@ -115,9 +151,9 @@ class MainActivity : BasicComposeActivity(), HomePageActions,
         SourceManagerActivity.start(this, visibility = page.visibility)
     }
 
-    override fun onRemoteTitleClick(page: HomePage, sourceId: SourceId) {
+    override fun onRemoteRootClick(page: HomePage, sourceId: SourceId) {
         currentPage = page
-        RemoteBrowseActivity.start(this, sourceId)
+        RemoteBrowseActivity.start(this, sourceId, mediaType = page.mediaType)
     }
 
     override fun onRemoteEntryClick(page: HomePage, sourceId: SourceId, entry: RemoteEntry) {
@@ -126,12 +162,14 @@ class MainActivity : BasicComposeActivity(), HomePageActions,
             is RemoteEntry.Folder -> RemoteBrowseActivity.start(
                 context = this,
                 sourceId = sourceId,
+                mediaType = page.mediaType,
                 path = entry.id
             )
 
             is RemoteEntry.Media -> RemoteBrowseActivity.start(
                 context = this,
                 sourceId = sourceId,
+                mediaType = page.mediaType,
                 autoPlay = entry.id
             )
         }

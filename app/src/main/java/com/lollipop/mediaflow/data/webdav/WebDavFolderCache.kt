@@ -5,6 +5,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import com.lollipop.mediaflow.data.source.RemoteEntry
 import com.lollipop.mediaflow.data.source.RemoteFolder
+import com.lollipop.mediaflow.tools.LLog.Companion.registerLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,8 @@ import kotlinx.coroutines.sync.withLock
 class WebDavFolderCache(
     private val loader: suspend (String) -> List<RemoteEntry>
 ) {
+
+    private val log by lazy { registerLog() }
 
     private val states = HashMap<String, MutableState<RemoteFolder>>()
 
@@ -95,6 +98,9 @@ class WebDavFolderCache(
             version = previous.version
         )
         val result = runCatching { loader(id) }
+        result.exceptionOrNull()?.let { error ->
+            log.e("load folder failed: $id", error)
+        }
         val nextVersion = ++version
         state.value = result.fold(
             onSuccess = { entries ->

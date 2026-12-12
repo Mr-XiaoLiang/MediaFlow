@@ -135,10 +135,12 @@ import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import java.io.InputStream
+import java.io.StringReader
 import java.io.StringWriter
 import java.math.BigInteger
 import javax.xml.XMLConstants
 import javax.xml.namespace.QName
+import javax.xml.parsers.DocumentBuilder
 import javax.xml.parsers.DocumentBuilderFactory
 import javax.xml.transform.OutputKeys
 import javax.xml.transform.TransformerFactory
@@ -227,22 +229,49 @@ object DavXml {
         WriteProperties::class.java to WritePropertiesXml,
     )
 
-    private fun factory(): DocumentBuilderFactory = DocumentBuilderFactory.newInstance().apply {
-        isNamespaceAware = true
-        setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-        setFeature("http://xml.org/sax/features/external-general-entities", false)
-        setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-        setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
-        setXIncludeAware(false)
-        setExpandEntityReferences(false)
+    /**
+     * 构造解析器工厂。
+     *
+     * 安全加固逐项尝试：Android 的 DOM 实现（`org.apache.harmony.xml.parsers`）只支持其中一部分，
+     * 不支持时 `setFeature` 会抛 `ParserConfigurationException`，其 message 就是特性 URI
+     * （线上曾出现「`http://javax.xml.XMLConstants/feature/secure-processing`」这样的界面报错）。
+     * 因此**任何一项设置失败都不得影响解析**，由 [EntityResolver][org.xml.sax.EntityResolver]
+     * 兜底阻断外部实体。
+     */
+    private fun factory(): DocumentBuilderFactory {
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.isNamespaceAware = true
+        factory.trySetFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+        factory.trySetFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        factory.trySetFeature("http://xml.org/sax/features/external-general-entities", false)
+        factory.trySetFeature("http://xml.org/sax/features/external-parameter-entities", false)
+        factory.trySetFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+        runCatching { factory.isXIncludeAware = false }
+        runCatching { factory.isExpandEntityReferences = false }
+        return factory
     }
 
-    private fun newDocument(): Document = factory().newDocumentBuilder().newDocument()
+    private fun DocumentBuilderFactory.trySetFeature(name: String, value: Boolean) {
+        runCatching { setFeature(name, value) }
+    }
+
+    /**
+     * 新建 `DocumentBuilder`，并挂上空实体解析器。
+     *
+     * 不依赖 `disallow-doctype-decl` 等特性是否被平台支持：外部实体一律解析为空流，
+     * 从根源上阻断 XXE。
+     */
+    private fun newBuilder(): DocumentBuilder {
+        return factory().newDocumentBuilder().apply {
+            setEntityResolver { _, _ -> InputSource(StringReader("")) }
+        }
+    }
+
+    private fun newDocument(): Document = newBuilder().newDocument()
 
     /** 由输入流解析为指定类型。 */
     fun <T : Any> parse(type: Class<T>, input: InputStream): T {
-        val document = factory().newDocumentBuilder().parse(InputSource(input))
+        val document = newBuilder().parse(InputSource(input))
         document.documentElement.normalize()
         @Suppress("UNCHECKED_CAST")
         val binding = bindings[type] as? DavXmlBinding<T>

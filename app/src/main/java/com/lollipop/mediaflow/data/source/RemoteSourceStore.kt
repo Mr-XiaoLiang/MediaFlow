@@ -63,7 +63,7 @@ object RemoteSourceStore {
     /** 排序单独存放，变更不产生新的配置对象，因此不会触发实例重建。 */
     private val sorts = ConcurrentHashMap<String, MediaSort>()
 
-    /** 按来源 id 持有实例。 */
+    /** 按 [SourceId.key] 持有实例（与探测、排序、删除使用同一套键）。 */
     private val backends = LinkedHashMap<String, RemoteMediaBackend>()
 
     private val probeJobs = HashMap<String, Job>()
@@ -268,7 +268,7 @@ object RemoteSourceStore {
      *
      * 连接参数未变的实例**直接复用**（保住目录缓存）；被替换 / 移除的实例注销鉴权头。
      */
-    private fun rebuild(context: Context) {
+    private fun rebuild(context: Context, force: Boolean = false) {
         val previous = LinkedHashMap(backends)
         backends.clear()
         val byVisibility = HashMap<MediaVisibility, MutableList<RemoteMediaBackend>>()
@@ -278,14 +278,14 @@ object RemoteSourceStore {
                 log.e("rebuild: unknown protocol ${config.protocol}, source=${config.id}")
                 continue
             }
-            val reused = previous.remove(config.id)
-            val backend = if (reused != null && reused.config == config) {
+            val reused = previous.remove(config.sourceId.key)
+            val backend = if (!force && reused != null && reused.config == config) {
                 reused
             } else {
                 reused?.let { dispose(it) }
                 protocol.createBackend(config).also { it.setSort(sortOf(config.sourceId)) }
             }
-            backends[config.id] = backend
+            backends[config.sourceId.key] = backend
             byVisibility.getOrPut(config.visibility) { ArrayList() }.add(backend)
         }
         // 已删除的来源：注销鉴权头。
@@ -303,6 +303,18 @@ object RemoteSourceStore {
             MediaVisibility.Private,
             byVisibility[MediaVisibility.Private] ?: emptyList()
         )
+    }
+
+    /**
+     * 强制重建全部来源实例（丢弃目录缓存与在途请求）。
+     *
+     * 用于「本地网络权限刚被授予」这类场景：之前的连接一直挂起直到超时，
+     * 复用旧实例只会继续等同一个请求，必须换新实例重新发起。
+     */
+    suspend fun reload(context: Context) {
+        withContext(Dispatchers.Main.immediate) {
+            rebuild(context, force = true)
+        }
     }
 
     private fun dispose(backend: RemoteMediaBackend) {

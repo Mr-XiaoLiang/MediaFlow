@@ -20,8 +20,16 @@ sealed class MediaSort(val key: String) {
             }
         }
 
-        /** 详情页提供的四项（不含随机）。 */
-        val browseOptions: List<MediaSort> = listOf(NameAsc, NameDesc, DateAsc, DateDesc)
+        /**
+         * 详情页提供的四项（不含随机）。
+         *
+         * 必须**懒初始化**：若在伴生对象初始化时直接引用 [NameAsc] 等嵌套单例，
+         * 会与「嵌套单例初始化 → 父类初始化 → 伴生对象初始化」形成循环，
+         * 列表里拿到的会是 null（真机上表现为 `MediaSort.getKey()` 空指针）。
+         */
+        val browseOptions: List<MediaSort> by lazy {
+            listOf(NameAsc, NameDesc, DateAsc, DateDesc)
+        }
     }
 
     abstract fun sort(fileList: ArrayList<out Sortable>)

@@ -3,6 +3,7 @@ package com.lollipop.mediaflow.page.settings
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,18 +17,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
@@ -51,9 +51,13 @@ import com.lollipop.mediaflow.data.source.RemoteConnectivity
 import com.lollipop.mediaflow.data.source.RemoteProtocols
 import com.lollipop.mediaflow.data.source.RemoteSourceConfig
 import com.lollipop.mediaflow.data.source.RemoteSourceStore
+import com.lollipop.mediaflow.tools.LocalNetworkPermission
 import com.lollipop.mediaflow.tools.onFailure
 import com.lollipop.mediaflow.tools.onSuccess
 import com.lollipop.mediaflow.ui.BasicComposeActivity
+import com.lollipop.mediaflow.ui.PreferencesDivider
+import com.lollipop.mediaflow.ui.PreferencesGroup
+import com.lollipop.mediaflow.ui.PreferencesSummary
 import com.lollipop.mediaflow.ui.home.plainTextStyle
 import com.lollipop.mediaflow.ui.theme.currentThemeColor
 import kotlinx.coroutines.launch
@@ -93,6 +97,17 @@ class SourceManagerActivity : BasicComposeActivity() {
 
     private val mediaChooser by lazy {
         MediaChooser(::onChooseResult)
+    }
+
+    /** 本地网络权限授予后递增，用于重新触发连接性探测。 */
+    private val permissionTick = mutableIntStateOf(0)
+
+    private val localNetworkLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            permissionTick.intValue++
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -190,11 +205,16 @@ class SourceManagerActivity : BasicComposeActivity() {
         val uriList = remember { rootUriList }
         val remoteSources = RemoteSourceStore.sources.value.filter { it.visibility == visibility }
         val connectivity = RemoteSourceStore.connectivity.value
-        // 连接性：来源列表就绪（或增删改）后探测一次；并发与超时由仓库控制。
-        LaunchedEffect(remoteSources.map { it.id }) {
-            if (remoteSources.isNotEmpty()) {
-                RemoteSourceStore.probeAll(this@SourceManagerActivity, visibility)
+        // 连接性：来源列表就绪（或增删改、权限授予）后探测一次；并发与超时由仓库控制。
+        LaunchedEffect(remoteSources.map { it.id }, permissionTick.intValue) {
+            if (remoteSources.isEmpty()) {
+                return@LaunchedEffect
             }
+            if (!LocalNetworkPermission.isGranted(this@SourceManagerActivity)) {
+                localNetworkLauncher.launch(LocalNetworkPermission.PERMISSION)
+                return@LaunchedEffect
+            }
+            RemoteSourceStore.probeAll(this@SourceManagerActivity, visibility)
         }
         Box(modifier = Modifier.fillMaxSize()) {
             if (!isVisible) {
@@ -222,44 +242,45 @@ class SourceManagerActivity : BasicComposeActivity() {
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                 }
-                items(uriList) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = it.name,
-                            modifier = Modifier.weight(1F)
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .clickable {
-                                    removeRootUri(it)
+                // 本地：常驻一组。
+                item(key = "group_local") {
+                    PreferencesGroup(title = stringResource(R.string.remote_source_list_local)) {
+                        if (uriList.isEmpty()) {
+                            PreferencesSummary(stringResource(R.string.remote_source_group_empty))
+                        } else {
+                            uriList.forEachIndexed { index, root ->
+                                LocalSourceRowItem(
+                                    name = root.name,
+                                    onDelete = { removeRootUri(root) }
+                                )
+                                if (index < uriList.lastIndex) {
+                                    PreferencesDivider()
                                 }
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
+                            }
+                        }
                     }
-                    HorizontalDivider(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                    )
                 }
-                if (remoteSources.isNotEmpty()) {
-                    item {
-                        Spacer(modifier = Modifier.height(16.dp))
-                    }
-                    items(items = remoteSources, key = { it.id }) { config ->
-                        RemoteSourceRowItem(
-                            config = config,
-                            connectivity = connectivity[config.sourceId],
-                            onEdit = { editRemoteSource(config) },
-                            onDelete = { confirmRemoveRemoteSource(config) }
-                        )
+                // 每种远程协议一组：分组集合由协议注册表驱动，新增协议无需改本页。
+                RemoteProtocols.all().forEach { protocol ->
+                    val groupSources = remoteSources.filter { it.protocol == protocol.id }
+                    item(key = "group_${protocol.id}") {
+                        PreferencesGroup(title = stringResource(protocol.displayNameRes)) {
+                            if (groupSources.isEmpty()) {
+                                PreferencesSummary(stringResource(R.string.remote_source_group_empty))
+                            } else {
+                                groupSources.forEachIndexed { index, config ->
+                                    RemoteSourceRowItem(
+                                        config = config,
+                                        connectivity = connectivity[config.sourceId],
+                                        onEdit = { editRemoteSource(config) },
+                                        onDelete = { confirmRemoveRemoteSource(config) }
+                                    )
+                                    if (index < groupSources.lastIndex) {
+                                        PreferencesDivider()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 item {
@@ -297,7 +318,7 @@ private fun RemoteSourceRowItem(
     val themeColor = currentThemeColor()
     val protocol = RemoteProtocols.find(config.protocol)
     val protocolName = protocol?.let { stringResource(it.displayNameRes) } ?: config.protocol
-    val title = if (config.alias.isBlank()) protocolName else "$protocolName·${config.alias}"
+    val title = config.alias.ifBlank { protocolName }
     val summary = protocol?.summaryOf(config.values).orEmpty()
     val (statusText, statusColor) = when (connectivity) {
         null, RemoteConnectivity.Unknown -> "" to themeColor.buttonText
@@ -313,7 +334,7 @@ private fun RemoteSourceRowItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onEdit)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1F)) {
@@ -348,9 +369,32 @@ private fun RemoteSourceRowItem(
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         )
     }
-    HorizontalDivider(
+}
+
+/** 本地来源行：与偏好设置分组内的条目同一套内边距与配色。 */
+@Composable
+private fun LocalSourceRowItem(
+    name: String,
+    onDelete: () -> Unit
+) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-    )
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = name,
+            color = currentThemeColor().buttonText,
+            style = plainTextStyle(16.sp),
+            modifier = Modifier.weight(1F)
+        )
+        Icon(
+            imageVector = Icons.Rounded.Delete,
+            contentDescription = null,
+            modifier = Modifier
+                .clickable(onClick = onDelete)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        )
+    }
 }

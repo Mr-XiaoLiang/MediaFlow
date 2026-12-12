@@ -10,13 +10,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -26,9 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -310,13 +309,13 @@ fun PreferencesSlide(
 }
 
 /**
- * 文本输入项（与设置页其余条目同一套排版：左标题、下方输入框）。
+ * 文本输入项：Material3 [OutlinedTextField]，标题用**浮动标签**。
  *
- * 刻意不用 `OutlinedTextField`：Material 默认的描边与配色与本页主题不一致，
- * 这里用 `BasicTextField` + 主题色圆角底，与分组卡片保持同一观感。
+ * 未聚焦且为空时标签在输入框内；聚焦或有内容后自动缩小并上浮到描边上，
+ * 不需要在上方另起一行固定标题。配色取自应用主题，深浅色模式均可用。
  *
  * @param isPassword 口令输入：以圆点显示，编辑时留空表示「不修改」。
- * @param placeholder 输入框为空时的提示（弱化显示）。
+ * @param placeholder 聚焦后、内容为空时的辅助提示。
  */
 @Composable
 fun PreferencesTextField(
@@ -328,56 +327,42 @@ fun PreferencesTextField(
     placeholder: String = "",
 ) {
     val themeColor = currentThemeColor()
-    val visualTransformation = if (isPassword) {
-        PasswordVisualTransformation()
-    } else {
-        VisualTransformation.None
-    }
-    Column(
+    val primary = MaterialTheme.colorScheme.primary
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-    ) {
-        Text(
-            text = name,
-            color = themeColor.buttonText,
-            modifier = Modifier.fillMaxWidth(),
-            fontSize = 16.sp
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        singleLine = true,
+        label = { Text(name) },
+        placeholder = if (placeholder.isEmpty()) {
+            null
+        } else {
+            { Text(placeholder) }
+        },
+        visualTransformation = if (isPassword) {
+            PasswordVisualTransformation()
+        } else {
+            VisualTransformation.None
+        },
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Text,
+            imeAction = ImeAction.Next
+        ),
+        shape = MaterialTheme.shapes.large,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = themeColor.buttonText,
+            unfocusedTextColor = themeColor.buttonText,
+            focusedContainerColor = Color.Transparent,
+            unfocusedContainerColor = Color.Transparent,
+            focusedBorderColor = primary,
+            unfocusedBorderColor = themeColor.buttonText.copy(alpha = 0.38F),
+            focusedLabelColor = primary,
+            unfocusedLabelColor = themeColor.buttonText.copy(alpha = 0.7F),
+            cursorColor = primary,
+            focusedPlaceholderColor = themeColor.buttonText.copy(alpha = 0.5F),
+            unfocusedPlaceholderColor = themeColor.buttonText.copy(alpha = 0.5F),
         )
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            textStyle = TextStyle(
-                color = themeColor.buttonText,
-                fontSize = 15.sp
-            ),
-            cursorBrush = SolidColor(themeColor.buttonText),
-            visualTransformation = visualTransformation,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = if (isPassword) KeyboardType.Password else KeyboardType.Text,
-                imeAction = ImeAction.Next
-            ),
-            decorationBox = { innerTextField ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp)
-                        .clip(MaterialTheme.shapes.medium)
-                        .background(themeColor.buttonMask)
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
-                ) {
-                    if (value.isEmpty() && placeholder.isNotEmpty()) {
-                        Text(
-                            text = placeholder,
-                            color = themeColor.buttonText.copy(alpha = 0.5F),
-                            fontSize = 15.sp
-                        )
-                    }
-                    innerTextField()
-                }
-            }
-        )
-    }
+    )
 }

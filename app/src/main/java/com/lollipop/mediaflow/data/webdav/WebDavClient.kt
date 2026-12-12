@@ -1,5 +1,6 @@
 package com.lollipop.mediaflow.data.webdav
 
+import com.lollipop.mediaflow.tools.LLog.Companion.registerLog
 import com.lollipop.webdav.DavResource
 import com.lollipop.webdav.Sardine
 import com.lollipop.webdav.impl.OkHttpSardine
@@ -16,6 +17,8 @@ import java.util.concurrent.TimeUnit
  * 线程：全部切到 [Dispatchers.IO]；调用方（缓存层）负责状态提交。
  */
 class WebDavClient(val config: WebDavConfig) {
+
+    private val log by lazy { registerLog() }
 
     private val sardine: Sardine = run {
         val client = OkHttpClient.Builder()
@@ -39,8 +42,18 @@ class WebDavClient(val config: WebDavConfig) {
      * 返回结果**包含目录自身**，由 [WebDavEntryFactory] 剔除。
      */
     suspend fun list(path: String): List<DavResource> {
-        return withContext(Dispatchers.IO) {
-            sardine.list(config.folderUrl(path), 1)
+        val url = config.folderUrl(path)
+        val start = System.currentTimeMillis()
+        log.i("list start: $url")
+        return try {
+            withContext(Dispatchers.IO) {
+                sardine.list(url, 1)
+            }.also { resources ->
+                log.i("list done: $url, ${resources.size} items, ${System.currentTimeMillis() - start}ms")
+            }
+        } catch (e: Throwable) {
+            log.e("list failed: $url, ${System.currentTimeMillis() - start}ms", e)
+            throw e
         }
     }
 

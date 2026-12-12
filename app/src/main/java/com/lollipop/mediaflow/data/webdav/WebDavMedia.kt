@@ -51,7 +51,8 @@ class WebDavMedia(
         mapOf(WebDavConfig.HEADER_AUTHORIZATION to it)
     } ?: emptyMap()
 
-    override val uri: Uri = Uri.parse(url)
+    // 延迟解析：构造条目（映射 / 排序 / 单测）不需要 URI，避免无谓的对象创建。
+    override val uri: Uri by lazy { Uri.parse(url) }
 
     override val mediaId: String = path
 

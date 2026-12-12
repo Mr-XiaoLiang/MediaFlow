@@ -127,6 +127,7 @@
     <string name="remote_source_alias">显示名称</string>
     <string name="remote_source_error_alias">请填写显示名称</string>
     <string name="remote_source_password_keep">留空表示不修改口令</string>
+    <string name="remote_source_local_network_denied">需要允许访问本地网络，才能连接局域网内的服务</string>
     <string name="remote_source_test">测试连接</string>
     <string name="remote_source_testing">正在测试连接…</string>
     <string name="remote_source_test_ok">连接正常</string>
@@ -144,6 +145,8 @@
     <string name="remote_source_delete_confirm">删除</string>
     <string name="remote_source_cancel">取消</string>
     <string name="remote_source_list_local">本地</string>
+    <string name="remote_source_group_empty">该类型下暂无来源</string>
+    <string name="remote_source_enter_detail">进入详情页</string>
     <string name="webdav_field_base_url">服务器地址</string>
     <string name="webdav_field_username">用户名</string>
     <string name="webdav_field_password">口令</string>
