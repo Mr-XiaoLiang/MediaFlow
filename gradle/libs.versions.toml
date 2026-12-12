@@ -1,5 +1,5 @@
 [versions]
-agp = "9.5.1"
+agp = "9.5.3"
 biometric = "1.4.0-beta01"
 glide = "5.0.9"
 glideCompose = "1.0.0-beta10"
