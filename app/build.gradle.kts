@@ -23,6 +23,15 @@ android {
         compose = true
     }
 
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a")
+            isUniversalApk = true
+        }
+    }
+
     defaultConfig {
         applicationId = "com.lollipop.mediaflow"
         minSdk = 26
