@@ -3,10 +3,18 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val versionMajor = 3
+val versionMinor = 1
+val versionPatch = 0
+val versionBeta = 1
+val versionCodeNumber = versionMajor * 10000 + versionMinor * 100 + versionPatch
+
 android {
     namespace = "com.lollipop.mediaflow"
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 2
+        }
     }
 
     buildFeatures {
@@ -19,8 +27,8 @@ android {
         applicationId = "com.lollipop.mediaflow"
         minSdk = 26
         targetSdk = 37
-        versionCode = 3_01_00
-        versionName = "3.1.0"
+        versionCode = versionCodeNumber
+        versionName = "${versionMajor}.${versionMinor}.${versionPatch}"
     }
 
     buildTypes {
@@ -51,7 +59,8 @@ android {
             applicationIdSuffix = ".beta"
 
             // 增加版本名后缀，方便在 App 内查看版本
-            versionNameSuffix = ".beta.${System.currentTimeMillis().toString(16).uppercase()}"
+            versionNameSuffix =
+                ".${versionBeta}.beta.${System.currentTimeMillis().toString(16).uppercase()}"
 
             matchingFallbacks += listOf("release")
         }
@@ -64,6 +73,17 @@ android {
         // 纯 JVM 单测：未调用的 Android 方法返回默认值，避免 "not mocked" 直接失败。
         unitTests.isReturnDefaultValues = true
     }
+}
+
+base {
+    val builder = StringBuilder()
+    builder.append("MediaFlow").append("-V")
+    builder.append(android.defaultConfig.versionName)
+    android.defaultConfig.versionNameSuffix?.let {
+        builder.append(it)
+    }
+    builder.append("(").append(android.defaultConfig.versionCode).append(")")
+    archivesName.set(builder.toString())
 }
 
 dependencies {
@@ -89,9 +109,6 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    // 为了 LoadingIndicator（版本高于 BOM）
-    //noinspection UseTomlInstead
-    implementation("androidx.compose.material3:material3:1.5.0-beta01")
     implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.androidx.activity.compose)
 
