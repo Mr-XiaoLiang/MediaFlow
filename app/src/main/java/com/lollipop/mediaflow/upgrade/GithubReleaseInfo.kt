@@ -14,7 +14,7 @@ class GithubReleaseInfo(
 
         fun parseLatest(json: JSONObject): GithubReleaseInfo {
             val tagName = json.optString("tag_name") ?: ""
-            val assets = findFirstDownloadUrl(json.optJSONArray("assets"))
+            val assets = findApkAssets(json.optJSONArray("assets"))
             val updateInfo = json.optString("body") ?: ""
             return GithubReleaseInfo(
                 tagName = tagName,
@@ -23,7 +23,8 @@ class GithubReleaseInfo(
             )
         }
 
-        private fun findFirstDownloadUrl(assetsArray: JSONArray?): List<Assets> {
+        /** 只收集 APK 资产；多分包（arm64-v8a / armeabi-v7a / universal 等）全部保留。 */
+        private fun findApkAssets(assetsArray: JSONArray?): List<Assets> {
             assetsArray ?: return emptyList()
             val resultList = mutableListOf<Assets>()
             val assetsLength = assetsArray.length()

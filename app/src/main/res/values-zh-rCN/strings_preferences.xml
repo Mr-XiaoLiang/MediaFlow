@@ -29,6 +29,7 @@
     <string name="summary_check_update_fetching">检查中…</string>
     <string name="summary_check_update_nothing">无可用更新</string>
     <string name="summary_check_update_failed">检查失败，点击重试</string>
+    <string name="title_select_update_package">选择更新包</string>
 
     <string name="label_github">GitHub</string>
     <string name="summary_github">项目的开源地址</string>

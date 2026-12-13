@@ -31,6 +31,7 @@ import androidx.lifecycle.coroutineScope
 import com.lollipop.mediaflow.tools.BiometricAuthHelper
 import com.lollipop.mediaflow.tools.safeRun
 import com.lollipop.mediaflow.upgrade.AppUpdateCenter
+import com.lollipop.mediaflow.upgrade.GithubReleaseInfo
 import com.lollipop.mediaflow.upgrade.UpdateStatus
 import com.lollipop.mediaflow.BuildConfig
 import com.lollipop.mediaflow.R
@@ -98,15 +99,31 @@ class PreferencesActivity : BasicComposeActivity() {
     private fun onUpdateButtonClick() {
         val currentStatus = AppUpdateCenter.status.value
         if (currentStatus is UpdateStatus.Available) {
-            safeRun {
-                val intent = Intent(Intent.ACTION_VIEW, currentStatus.downloadUrl.toUri())
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(intent)
+            val assets = currentStatus.assets
+            if (assets.size == 1) {
+                openDownload(assets.first().url)
+            } else {
+                showUpdatePackageDialog(assets)
             }
             return
         }
         // 其余状态统一交给中心强制刷新；并发请求由中心 single-flight 去重
         AppUpdateCenter.refresh()
+    }
+
+    /** 多分包时让用户选择具体 APK，避免默认下载到不适用于当前设备的架构。 */
+    private fun showUpdatePackageDialog(assets: List<GithubReleaseInfo.Assets>) {
+        UpdatePackageDialog(this, assets) { selected ->
+            openDownload(selected.url)
+        }.show()
+    }
+
+    private fun openDownload(url: String) {
+        safeRun {
+            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+        }
     }
 
     private fun openGitHub() {

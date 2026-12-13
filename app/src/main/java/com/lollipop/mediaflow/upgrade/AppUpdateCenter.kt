@@ -93,11 +93,13 @@ object AppUpdateCenter {
         return when (this) {
             is TaskResult.Failure -> UpdateStatus.Failed(error)
             is TaskResult.Success -> {
-                val downloadUrl = data.assets.firstOrNull {
-                    it.name.endsWith("apk", ignoreCase = true)
-                }?.url ?: ""
-                if (data.versionCode > BuildConfig.VERSION_CODE && downloadUrl.isNotEmpty()) {
-                    UpdateStatus.Available(data, downloadUrl)
+                // Release 可能包含多个分包（arm64-v8a / armeabi-v7a / universal 等），
+                // 全部交给 UI：只有一个时直接下载，多个时由用户选择，不能默认取第一个。
+                val apkAssets = data.assets.filter {
+                    it.name.endsWith("apk", ignoreCase = true) && it.url.isNotEmpty()
+                }
+                if (data.versionCode > BuildConfig.VERSION_CODE && apkAssets.isNotEmpty()) {
+                    UpdateStatus.Available(data, apkAssets)
                 } else {
                     UpdateStatus.UpToDate
                 }
@@ -115,10 +117,10 @@ sealed interface UpdateStatus {
     /** 请求进行中。 */
     object Checking : UpdateStatus
 
-    /** 有新版本，且已找到可下载的 APK。 */
+    /** 有新版本，且已找到可下载的 APK 列表（多分包时由 UI 选择）。 */
     data class Available(
         val release: GithubReleaseInfo,
-        val downloadUrl: String
+        val assets: List<GithubReleaseInfo.Assets>
     ) : UpdateStatus
 
     /** 当前已是最新版本。 */
