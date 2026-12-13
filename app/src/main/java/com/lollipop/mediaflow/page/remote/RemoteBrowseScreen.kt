@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,14 +14,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -37,6 +41,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -45,11 +51,15 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lollipop.mediaflow.R
+import com.lollipop.mediaflow.data.LMedia
 import com.lollipop.mediaflow.data.common.MediaSort
+import com.lollipop.mediaflow.data.local.MediaInfo
 import com.lollipop.mediaflow.data.local.MediaType
+import com.lollipop.mediaflow.data.sizeFormat
 import com.lollipop.mediaflow.data.source.RemoteEntry
 import com.lollipop.mediaflow.data.source.RemoteMediaBackend
 import com.lollipop.mediaflow.data.source.forBrowse
@@ -60,7 +70,8 @@ import com.lollipop.mediaflow.ui.effect.FloatingButtonShape
 import com.lollipop.mediaflow.ui.effect.FloatingButtonWidth
 import com.lollipop.mediaflow.ui.effect.FloatingSurfaceElevation
 import com.lollipop.mediaflow.ui.effect.effectSurfaceFromContext
-import com.lollipop.mediaflow.ui.home.HomeMediaCard
+import com.lollipop.mediaflow.ui.home.CardPlaceholderIconSize
+import com.lollipop.mediaflow.ui.home.MediaCardTag
 import com.lollipop.mediaflow.ui.home.RemoteFolderCard
 import com.lollipop.mediaflow.ui.home.plainTextStyle
 import com.lollipop.mediaflow.ui.home.sortIconRes
@@ -68,6 +79,7 @@ import com.lollipop.mediaflow.ui.home.menu.ComposePopupMenu
 import com.lollipop.mediaflow.ui.home.menu.ComposePopupMenuAnchor
 import com.lollipop.mediaflow.ui.home.menu.ComposePopupMenuState
 import com.lollipop.mediaflow.ui.home.menu.rememberComposePopupMenu
+import com.lollipop.mediaflow.ui.image.MediaImage
 import com.lollipop.mediaflow.ui.theme.currentThemeColor
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -187,9 +199,8 @@ fun RemoteBrowseScreen(
             },
             modifier = Modifier.fillMaxSize()
         ) {
-            LazyVerticalStaggeredGrid(
-                columns = StaggeredGridCells.Fixed(columnCount),
-                state = androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState(),
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columnCount),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = startInset + 4.dp,
@@ -205,7 +216,7 @@ fun RemoteBrowseScreen(
                             onClick = { onPathChange(entry.id) }
                         )
 
-                        is RemoteEntry.Media -> HomeMediaCard(
+                        is RemoteEntry.Media -> BrowseMediaCard(
                             media = entry.media,
                             slotWidthPx = slotWidthPx,
                             showLabel = showLabel,
@@ -291,6 +302,92 @@ fun RemoteBrowseScreen(
         }
     }
 }
+
+/** WebDAV 浏览页媒体卡片：固定 1:1，远程项缺少外部尺寸时不会造成网格错位。 */
+@Composable
+private fun BrowseMediaCard(
+    media: LMedia,
+    slotWidthPx: Int,
+    showLabel: Boolean,
+    showSize: Boolean,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    var metadata by remember(media) {
+        mutableStateOf((media as? MediaInfo.File)?.metadata)
+    }
+    DisposableEffect(media) {
+        media.loadMetadata(context) { result ->
+            metadata = result
+        }
+        onDispose { }
+    }
+
+    val thumbnailSize = remember(slotWidthPx, density) {
+        val paddingPx = BrowseCardPadding.value * density.density
+        val side = (slotWidthPx - paddingPx * 2F).roundToInt().coerceAtLeast(1)
+        IntSize(side, side)
+    }
+    val duration = metadata?.durationFormat ?: ""
+    val sizeText = remember(media.size) { media.sizeFormat }
+    val themeColor = currentThemeColor()
+    val imageModel = media.imageModel
+
+    Box(
+        modifier = Modifier
+            .padding(BrowseCardPadding)
+            .fillMaxWidth()
+            .aspectRatio(1F)
+            .clip(RoundedCornerShape(12.dp))
+            .background(themeColor.buttonMask)
+            .clickable(onClick = onClick)
+    ) {
+        if (imageModel != null) {
+            MediaImage(
+                data = imageModel,
+                contentDescription = media.name,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                targetSize = thumbnailSize,
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_launcher_foreground),
+                    contentDescription = null,
+                    tint = themeColor.buttonText,
+                    modifier = Modifier.size(CardPlaceholderIconSize)
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Bottom,
+            horizontalAlignment = Alignment.End,
+        ) {
+            if (media.mediaType == MediaType.Video && duration.isNotEmpty()) {
+                MediaCardTag(text = duration, fontWeight = FontWeight.Medium)
+            }
+            if (showSize && sizeText.isNotEmpty()) {
+                MediaCardTag(text = sizeText)
+            }
+            if (showLabel) {
+                MediaCardTag(
+                    text = media.name,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+/** 卡片四周内边距，与首页 / 文件夹卡片保持一致。 */
+private val BrowseCardPadding = 4.dp
 
 @Composable
 private fun BackCapsule(onClick: () -> Unit) {
