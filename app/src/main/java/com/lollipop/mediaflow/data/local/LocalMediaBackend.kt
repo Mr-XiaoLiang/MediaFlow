@@ -56,10 +56,15 @@ object LocalMediaBackend : MediaBackend {
         val store = LocalMediaStore.from(visibility)
         // 移除前用标识在内存里取回原始项（不做类型转换）；取不到即视为已不存在。
         val file = store.findFile(item.mediaId) ?: return
-        // 删除（IO）→ 重新投影 → 发布（Main）。删除无结果观察方，仅需保证写库在 IO。
-        withContext(Dispatchers.IO) { store.removeFile(file) }
-        val data = store.fill(context)
-        publish(visibility, data, store.dataVersion)
+        // 删除（IO）→ 用删除后的快照重投影 → 发布（Main）。
+        // 不用 store.fill：它会合并正在进行的旧加载任务，可能把删除前的数据发布出去。
+        val removal = withContext(Dispatchers.IO) { store.removeFile(file).getOrNull() }
+        if (removal != null) {
+            publish(visibility, removal.data, removal.version)
+        } else {
+            val data = store.fill(context)
+            publish(visibility, data, store.dataVersion)
+        }
     }
 
     /**

@@ -50,7 +50,7 @@ object ArchiveHelper {
         ArchiveManager.archive(context = context, sourceId = sourceId, subject = subject, basket = basket)
     }
 
-    /** 归档并让集合少一项（快捷槽位版；`Other` 时弹归档选择框）。 */
+    /** 归档并让集合少一项（快捷槽位版；仅归档点多于一个时才弹选择框）。 */
     suspend fun remove(
         context: Context,
         item: LMedia,
@@ -59,7 +59,7 @@ object ArchiveHelper {
         visibility: MediaVisibility,
         callback: (Boolean) -> Unit
     ) {
-        val basket = quickBasket(quick)
+        val basket = resolveQuickBasket(quick)
         if (basket != null) {
             callback(true)
             remove(context, item, sourceId, basket, visibility)
@@ -88,7 +88,7 @@ object ArchiveHelper {
         ArchiveManager.archive(context = context, sourceId = sourceId, subject = subject, basket = basket)
     }
 
-    /** 仅归档（快捷槽位版；`Other` 时弹归档选择框）。 */
+    /** 仅归档（快捷槽位版；仅归档点多于一个时才弹选择框）。 */
     suspend fun archive(
         context: Context,
         item: LMedia,
@@ -96,7 +96,7 @@ object ArchiveHelper {
         quick: ArchiveQuick,
         callback: (Boolean) -> Unit
     ) {
-        val basket = quickBasket(quick)
+        val basket = resolveQuickBasket(quick)
         if (basket != null) {
             callback(true)
             archive(context, item, sourceId, basket)
@@ -110,18 +110,35 @@ object ArchiveHelper {
         }
     }
 
+    /**
+     * 快捷归档入口展示用的类目：按 [resolveQuickBasket] 得到的实际归档点取回其配置类目。
+     *
+     * 归档仓库页把「类目」当作图标来设置，因此图片页等固定用 [ArchiveQuick.Other] 的入口
+     * 也要按最终归档点显示对应图标。解析不到归档点（需要弹框选择）时返回原槽位。
+     */
+    fun quickArchiveType(quick: ArchiveQuick): ArchiveQuick {
+        val basket = resolveQuickBasket(quick) ?: return quick
+        return ArchiveManager.getBasketType(basket)
+    }
+
     // ---------------------------------------------------------------------
     // 内部
     // ---------------------------------------------------------------------
 
-    /** 快捷槽位 -> 归档点；`Other` 表示需弹框选择，返回 null。 */
-    private fun quickBasket(quick: ArchiveQuick): ArchiveBasket? {
-        return when (quick) {
+    /**
+     * 快捷槽位 -> 归档点。
+     *
+     * 槽位已绑定时按绑定走；未绑定（含 [ArchiveQuick.Other]）时，
+     * 若归档点只有一个则直接归到它，没有选择余地就不弹选择框；多个才返回 null 交由弹框选择。
+     */
+    private fun resolveQuickBasket(quick: ArchiveQuick): ArchiveBasket? {
+        val bound = when (quick) {
             ArchiveQuick.Favorite -> ArchiveManager.favorite.value
             ArchiveQuick.Special -> ArchiveManager.special.value
             ArchiveQuick.ThumpUp -> ArchiveManager.thumpUp.value
             ArchiveQuick.Other -> null
         }
+        return bound ?: ArchiveManager.archiveBasketList.singleOrNull()
     }
 
     /** 锁定：按来源检索归档能力并产出可搬运句柄（集合移除**之前**调用）。 */

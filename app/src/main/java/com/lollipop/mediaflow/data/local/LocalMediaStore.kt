@@ -247,7 +247,7 @@ sealed class LocalMediaStore private constructor(val visibility: MediaVisibility
         }
     }
 
-    suspend fun removeFile(file: MediaInfo.File): TaskResult<Unit> {
+    suspend fun removeFile(file: MediaInfo.File): TaskResult<Removal> {
         return withContext(Dispatchers.IO) {
             // 删除文件强制锁定
             writeMutex.withLock {
@@ -275,6 +275,7 @@ sealed class LocalMediaStore private constructor(val visibility: MediaVisibility
                             val child = iterator.next()
                             if (child is MediaInfo.File && child.docId == docId) {
                                 iterator.remove()
+                                hasChange = true
                             } else if (child is MediaInfo.Directory) {
                                 pendingList.add(child)
                             }
@@ -286,6 +287,8 @@ sealed class LocalMediaStore private constructor(val visibility: MediaVisibility
                     if (hasChange) {
                         updateDataVersion()
                     }
+                    // 返回删除后的快照与对应版本：调用方据此发布，避免 fill 合并到删除前的旧任务。
+                    Removal(snapshot(), dataVersion)
                 }
             }
         }
@@ -389,6 +392,12 @@ sealed class LocalMediaStore private constructor(val visibility: MediaVisibility
     ) {
         val isEmpty: Boolean = roots.isEmpty() && trees.isEmpty()
     }
+
+    /** 一次删除的产出：删除后的内存快照，以及与该快照一致的版本号。 */
+    data class Removal(
+        val data: Data,
+        val version: Long
+    )
 
     object Public : LocalMediaStore(MediaVisibility.Public)
 

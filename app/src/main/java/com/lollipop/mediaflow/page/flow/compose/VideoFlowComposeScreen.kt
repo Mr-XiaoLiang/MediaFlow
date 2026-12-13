@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -467,11 +468,15 @@ private fun FlowVideoPageItem(
         durationMs > 0L -> (positionMs.toFloat() / durationMs).coerceIn(0F, 1F)
         else -> 0F
     }
-    val archiveActions = remember(isArchiveEnabled) {
-        if (isArchiveEnabled) {
-            ArchiveQuick.entries.filter { ArchiveManager.isQuickEnable(it) }
-        } else {
-            emptyList()
+    // 归档配置是异步加载的：isQuickEnable 读取 initState / 槽位绑定 / 偏好等 State，
+    // 必须用 derivedStateOf 订阅，否则首帧算出的空列表会因 remember 缓存而一直不刷新。
+    val archiveActions by remember(isArchiveEnabled) {
+        derivedStateOf {
+            if (isArchiveEnabled) {
+                ArchiveQuick.entries.filter { ArchiveManager.isQuickEnable(it) }
+            } else {
+                emptyList()
+            }
         }
     }
 

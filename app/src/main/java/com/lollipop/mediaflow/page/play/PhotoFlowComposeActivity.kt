@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,6 +32,7 @@ import com.lollipop.mediaflow.tools.ArchiveHelper
 import com.lollipop.mediaflow.tools.MediaPlayLauncher
 import com.lollipop.mediaflow.tools.Preferences
 import com.lollipop.mediaflow.ui.BasicFlowComposeActivity
+import com.lollipop.mediaflow.ui.archiveIcon
 import com.lollipop.mediaflow.ui.image.MediaImage
 import kotlinx.coroutines.launch
 
@@ -60,6 +62,9 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
     /** 当前打开的整图预览（`null` = 未打开）。 */
     private var preview by mutableStateOf<PreviewParams?>(null)
 
+    /** 已点击归档、等待列表投影移除的条目；移除后据此定位到下一张。 */
+    private var pendingArchive by mutableStateOf<PendingArchive?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         mediaParams.onCreate(this, savedInstanceState)
@@ -88,6 +93,11 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
             MediaSource.of(mediaParams.visibility, MediaType.Image)
         }
         val photos = source.bySource(mediaParams.params.sourceId, mediaParams.params.folder)
+        // 图片页固定走 Other 槽位归档；按钮图标按最终归档点配置的类目显示，
+        // 与仓库页里给该仓库设置的图标保持一致。
+        val archiveQuick by remember {
+            derivedStateOf { ArchiveHelper.quickArchiveType(ArchiveQuick.Other) }
+        }
 
         LaunchedEffect(photos.size) {
             val lastIndex = photos.lastIndex
@@ -100,6 +110,19 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
                 currentIndex.intValue = lastIndex
             }
         }
+        // 归档确认后等投影移除该项：移除瞬间定位到原位置的下一张（没有则停在最后一张）。
+        // 只发跳转请求，不手工改列表。
+        val archive = pendingArchive
+        LaunchedEffect(photos, archive) {
+            if (archive == null || photos.any { it.mediaId == archive.mediaId }) {
+                return@LaunchedEffect
+            }
+            val lastIndex = photos.lastIndex
+            if (lastIndex >= 0) {
+                scrollRequest.intValue = archive.index.coerceAtMost(lastIndex)
+            }
+            pendingArchive = null
+        }
 
         PhotoFlowComposeScreen(
             items = photos,
@@ -107,6 +130,7 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
             // 与旧实现一致：归档按钮的显隐由「快速归档」偏好决定
             isArchiveEnabled = Preferences.isQuickArchiveEnable.get() &&
                 MediaBackends.archiver(mediaParams.params.sourceId) != null,
+            archiveIcon = archiveQuick.archiveIcon,
             scrollToIndex = scrollRequest.intValue,
             onScrollRequestHandled = { scrollRequest.intValue = NoScrollRequest },
             onIndexChanged = { index ->
@@ -180,6 +204,12 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
     }
 
     private fun archive(media: LMedia) {
+        val index = MediaSource.of(mediaParams.visibility, MediaType.Image)
+            .bySource(mediaParams.params.sourceId, mediaParams.params.folder)
+            .indexOfFirst { it.mediaId == media.mediaId }
+        if (index >= 0) {
+            pendingArchive = PendingArchive(media.mediaId, index)
+        }
         lifecycleScope.launch {
             ArchiveHelper.remove(
                 context = this@PhotoFlowComposeActivity,
@@ -187,11 +217,12 @@ class PhotoFlowComposeActivity : BasicFlowComposeActivity() {
                 sourceId = mediaParams.params.sourceId,
                 quick = ArchiveQuick.Other,
                 visibility = mediaParams.visibility
-            ) {
-                // 列表由投影自动收敛，无需手工移除
-            }
+            ) {}
         }
     }
+
+    /** 归档请求快照：条目身份 + 点击时在列表中的位置。 */
+    private data class PendingArchive(val mediaId: String, val index: Int)
 }
 
 /** 无跳转请求。 */

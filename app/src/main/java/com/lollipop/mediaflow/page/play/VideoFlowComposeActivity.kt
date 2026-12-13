@@ -91,6 +91,9 @@ class VideoFlowComposeActivity : BasicFlowComposeActivity() {
     /** 侧栏点击产生的跳转请求（[NoScrollRequest] 表示无）。 */
     private val scrollRequest = mutableIntStateOf(NoScrollRequest)
 
+    /** 已点击归档、等待列表投影移除的条目；移除后据此切到下一条。 */
+    private var pendingArchive by mutableStateOf<PendingArchive?>(null)
+
     private val pipHolder = PIPHelper.registerPipActions(this) { action ->
         when (action) {
             PIPHelper.Action.PLAY -> pipActions.onPlay()
@@ -159,6 +162,19 @@ class VideoFlowComposeActivity : BasicFlowComposeActivity() {
             if (currentIndex.intValue > lastIndex) {
                 currentIndex.intValue = lastIndex
             }
+        }
+        // 归档确认后等投影移除该项：移除瞬间切到原位置的下一项（没有下一项则停在最后一项）。
+        // 只改列表观察与跳转请求，不手工修改列表，保持单一写路径。
+        val archive = pendingArchive
+        LaunchedEffect(videos, archive) {
+            if (archive == null || videos.any { it.mediaId == archive.mediaId }) {
+                return@LaunchedEffect
+            }
+            val lastIndex = videos.lastIndex
+            if (lastIndex >= 0) {
+                scrollRequest.intValue = archive.index.coerceAtMost(lastIndex)
+            }
+            pendingArchive = null
         }
         // 标题随当前页变化；同时刷新 PiP 比例所需的元数据
         LaunchedEffect(currentIndex.intValue, videos) {
@@ -272,11 +288,18 @@ class VideoFlowComposeActivity : BasicFlowComposeActivity() {
     }
 
     /**
-     * 归档：写路径唯一（后端更新 Catalog），列表由投影自动收敛，这里不再手工改列表。
+     * 归档：写路径唯一（后端更新 Catalog），列表由投影自动收敛，这里只记录待移除项，
+     * 供 [ContentPanel] 在列表真正变短后把当前页切到下一项。
      *
      * `ArchiveQuick.Other` 的情况会先弹归档目录选择框（沿用既有 `ArchiveHelper` 行为）。
      */
     private fun archive(media: LMedia, quick: ArchiveQuick) {
+        val index = MediaSource.of(mediaParams.visibility, MediaType.Video)
+            .bySource(mediaParams.params.sourceId, mediaParams.params.folder)
+            .indexOfFirst { it.mediaId == media.mediaId }
+        if (index >= 0) {
+            pendingArchive = PendingArchive(media.mediaId, index)
+        }
         lifecycleScope.launch {
             ArchiveHelper.remove(
                 context = this@VideoFlowComposeActivity,
@@ -284,9 +307,7 @@ class VideoFlowComposeActivity : BasicFlowComposeActivity() {
                 sourceId = mediaParams.params.sourceId,
                 quick = quick,
                 visibility = mediaParams.visibility
-            ) {
-                // 无需手动移除：投影重算后列表自然变短；索引收敛由 ContentPanel 的副作用统一处理
-            }
+            ) {}
         }
     }
 
@@ -351,6 +372,9 @@ class VideoFlowComposeActivity : BasicFlowComposeActivity() {
         val hasPrevious: Boolean,
         val hasNext: Boolean
     )
+
+    /** 归档请求快照：条目身份 + 点击时在列表中的位置。 */
+    private data class PendingArchive(val mediaId: String, val index: Int)
 
     private companion object {
 

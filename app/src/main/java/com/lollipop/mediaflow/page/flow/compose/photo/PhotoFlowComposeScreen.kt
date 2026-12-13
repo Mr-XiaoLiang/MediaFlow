@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -65,6 +66,8 @@ fun PhotoFlowComposeScreen(
     items: List<LMedia>,
     initialIndex: Int = 0,
     isArchiveEnabled: Boolean = true,
+    /** 归档按钮图标：由页面按归档仓库配置的类目传入。 */
+    archiveIcon: ImageVector = Icons.Filled.Archive,
     /** 侧栏点击后的跳转请求（`>= 0` 时生效，消费后回调 [onScrollRequestHandled]）。 */
     scrollToIndex: Int = NoScrollRequest,
     onScrollRequestHandled: () -> Unit = {},
@@ -125,6 +128,7 @@ fun PhotoFlowComposeScreen(
                 modifier = Modifier.animateItem(),
                 media = media,
                 isArchiveEnabled = isArchiveEnabled,
+                archiveIcon = archiveIcon,
                 onClick = { ratio, originProvider ->
                     onPreview(media, ratio, originProvider)
                 },
@@ -147,6 +151,7 @@ private fun FlowPhotoItem(
     modifier: Modifier = Modifier,
     media: LMedia,
     isArchiveEnabled: Boolean,
+    archiveIcon: ImageVector,
     onClick: (ratio: Float?, originProvider: () -> Rect) -> Unit,
     onArchiveClick: () -> Unit
 ) {
@@ -181,7 +186,7 @@ private fun FlowPhotoItem(
         )
         if (isArchiveEnabled) {
             Icon(
-                imageVector = Icons.Filled.Archive,
+                imageVector = archiveIcon,
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier
