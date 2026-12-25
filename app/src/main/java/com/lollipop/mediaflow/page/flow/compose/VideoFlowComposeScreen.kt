@@ -48,19 +48,25 @@ import com.lollipop.mediaflow.playback.FlowHotKeyTarget
 import com.lollipop.mediaflow.playback.FlowPipActions
 import com.lollipop.mediaflow.playback.FlowPlaybackController
 import com.lollipop.mediaflow.playback.FlowPreloadEffect
+import com.lollipop.mediaflow.playback.SchemeDataSource
 import com.lollipop.mediaflow.playback.applySubtitleSelection
 import com.lollipop.mediaflow.playback.findSubtitleTracks
 import com.lollipop.mediaflow.playback.PlaybackProgressStore
 import com.lollipop.mediaflow.playback.gesture.FlowSeekGestureListener
 import com.lollipop.mediaflow.playback.toFlowMediaItem
 import com.lollipop.mediaflow.playback.updatePlaybackProgress
+import com.lollipop.mediaflow.playback.waveform.IncrementalWaveformCollector
+import com.lollipop.mediaflow.playback.waveform.VolumeWaveformData
+import com.lollipop.mediaflow.playback.waveform.WaveformKey
 import com.lollipop.mediaflow.tools.DisplayFormater
 import com.lollipop.mediaflow.tools.Preferences
 import com.lollipop.mediaflow.ui.effect.effectSourceFromContext
 import com.lollipop.mediaflow.video.VideoTrack
 import com.lollipop.mediaflow.video.VideoTrackGroup
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 视频页（纯 Compose）：`VerticalPager` + 每页的「内容区 / 手势 / 控件层 / 字幕 / 弹窗」。
@@ -271,6 +277,25 @@ private fun FlowVideoPageItem(
     var viewportWidthPx by remember { mutableFloatStateOf(0F) }
     var lastTapX by remember { mutableFloatStateOf(0F) }
 
+    // 音量曲线：开关默认开启；本地与在线共享仓库的 500 条 LRU 缓存。
+    val isWaveformEnabled by Preferences.isShowVolumeWaveform.state
+    val mediaUriString = remember(media) { media.uri.toString() }
+    val isLocalMedia = remember(media) { SchemeDataSource.isLocalScheme(media.uri) }
+    val waveformKey = remember(media, isLocalMedia, mediaUriString) {
+        if (isLocalMedia) {
+            WaveformKey.local(mediaUriString, media.size, media.lastModified)
+        } else {
+            WaveformKey.remote(mediaUriString)
+        }
+    }
+    var waveformCollector by remember { mutableStateOf<IncrementalWaveformCollector?>(null) }
+
+    /** seek 后同步流式采集器的媒体时间基准，并重置时间戳单调性基线。 */
+    fun syncWaveformPosition(positionUs: Long) {
+        controller.waveformProcessor.setBasePositionUs(positionUs)
+        waveformCollector?.onSeek()
+    }
+
     /**
      * 按给定毫秒偏移跳转（正快进 / 负快退），并夹取到 `[0, duration]`。
      *
@@ -286,6 +311,7 @@ private fun FlowVideoPageItem(
         val clamped = if (duration > 0L) target.coerceAtMost(duration) else target
         exo.seekTo(clamped)
         positionMs = clamped.coerceAtLeast(0L)
+        syncWaveformPosition(positionMs * 1000L)
     }
 
     // 登记 / 注销本页 player：PiP 与热键按「当前页」取用
@@ -396,6 +422,7 @@ private fun FlowVideoPageItem(
                     // 手势 seek 期间轮询不会覆盖进度（见 isTouchSeek 判定），这里主动同步，
                     // 让 OSD 刻度与时间文本跟随手势一起滚动
                     positionMs = target
+                    syncWaveformPosition(target * 1000L)
                 }
             },
             onStopSeek = { weight ->
@@ -404,6 +431,7 @@ private fun FlowVideoPageItem(
                     val target = (seekStartMs + weight * durationMs).toLong().coerceIn(0L, durationMs)
                     exo.seekTo(target)
                     positionMs = target
+                    syncWaveformPosition(target * 1000L)
                 }
                 isTouchSeek = false
                 exo.play()
@@ -415,16 +443,90 @@ private fun FlowVideoPageItem(
         )
     }
 
+    val durationReady = durationMs > 0L
+    // 音量曲线：按内存 → 存储 → 抓取取数；本地抓取失败或在线播放时挂载流式采集器。
+    LaunchedEffect(player, isCurrent, isWaveformEnabled, waveformKey, durationReady) {
+        val exo = player
+        if (!isCurrent || !isWaveformEnabled || exo == null || !durationReady) {
+            controller.waveformProcessor.setCollector(null)
+            waveformCollector = null
+            return@LaunchedEffect
+        }
+        val duration = exo.duration
+        if (duration <= 0L) {
+            return@LaunchedEffect
+        }
+        val repository = controller.waveformRepository
+        val cached = repository.load(waveformKey, mediaUriString, isLocalMedia, duration)
+        controller.waveformProcessor.setBasePositionUs(exo.currentPosition * 1000L)
+
+        fun attachIncrementalCollector(initial: VolumeWaveformData?) {
+            val collector = IncrementalWaveformCollector(
+                repository = repository,
+                key = waveformKey,
+                uri = mediaUriString,
+                isLocal = isLocalMedia,
+                durationMs = duration,
+                initial = initial
+            )
+            waveformCollector = collector
+            controller.waveformProcessor.setCollector(collector)
+        }
+
+        if (isLocalMedia) {
+            if (cached == null || !cached.isComplete) {
+                // 解析与播放并发：未拿到 FULL 前持续随播放增量采集，避免抓取期间的前几秒漏记。
+                attachIncrementalCollector(null)
+                repository.captureLocal(
+                    key = waveformKey,
+                    uri = mediaUriString,
+                    durationMs = duration,
+                    onFailure = {
+                        // 抓取失败：保留增量采集器继续补全，并集结果保留已解析部分。
+                    },
+                    onComplete = {
+                        withContext(Dispatchers.Main) {
+                            waveformCollector = null
+                            controller.waveformProcessor.setCollector(null)
+                        }
+                    }
+                )
+            } else {
+                waveformCollector = null
+                controller.waveformProcessor.setCollector(null)
+            }
+        } else {
+            attachIncrementalCollector(cached)
+        }
+    }
+
+    DisposableEffect(player, isCurrent, isWaveformEnabled, waveformKey) {
+        onDispose {
+            waveformCollector?.flush()
+            waveformCollector = null
+            controller.waveformProcessor.setCollector(null)
+        }
+    }
+
     // 进度轮询：仅当前页（省电），同时刷新倍速 / 字幕轨道 / PiP 所需状态
     LaunchedEffect(player, isCurrent) {
         val exo = player ?: return@LaunchedEffect
         if (!isCurrent) {
             return@LaunchedEffect
         }
+        var lastObservedPositionMs = -1L
         while (true) {
             durationMs = exo.duration.coerceAtLeast(0L)
             if (!isSliding && !isTouchSeek) {
                 positionMs = exo.currentPosition.coerceAtLeast(0L)
+                // 捕获来自 PiP / 热键等外部路径的跳转，同步采集器时间基准
+                if (isWaveformEnabled &&
+                    lastObservedPositionMs >= 0L &&
+                    kotlin.math.abs(positionMs - lastObservedPositionMs) > SeekJumpThresholdMs
+                ) {
+                    syncWaveformPosition(positionMs * 1000L)
+                }
+                lastObservedPositionMs = positionMs
             }
             isPlaying = exo.isPlaying
             playbackState = exo.playbackState
@@ -542,6 +644,11 @@ private fun FlowVideoPageItem(
                         )
                     } else {
                         null
+                    },
+                    waveform = if (isWaveformEnabled) {
+                        controller.waveformRepository.waveform.value
+                    } else {
+                        null
                     }
                 ),
                 modifier = Modifier.fillMaxSize(),
@@ -559,7 +666,9 @@ private fun FlowVideoPageItem(
                 onSeekTouchUp = {
                     isSliding = false
                     if (durationMs > 0L) {
-                        player?.seekTo((slideProgress * durationMs).toLong().coerceIn(0L, durationMs))
+                        val target = (slideProgress * durationMs).toLong().coerceIn(0L, durationMs)
+                        player?.seekTo(target)
+                        syncWaveformPosition(target * 1000L)
                     }
                 },
                 onPlayClick = {
@@ -681,6 +790,9 @@ private val DoubleTapEdgeWidth = 58.dp
 
 /** 进度轮询间隔。 */
 private const val ProgressPollIntervalMs = 200L
+
+/** 判定为外部跳转的位置跳变阈值（毫秒）。 */
+private const val SeekJumpThresholdMs = 1500L
 
 /** 无跳转请求。 */
 private const val NoScrollRequest = -1

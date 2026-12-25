@@ -134,11 +134,14 @@ fun FlowProgressSlider(
             }
             val slop = viewConfiguration.touchSlop
             // 触摸几何按「默认态尺寸」计算：动画期间尺寸只变化几 px，采用默认态可避免每帧重算基准
-            val activePx = style.defaultSize.active.toPx()
-            val inactivePx = style.defaultSize.inactive.toPx()
-            val decorationPx = (activePx + inactivePx) / 2F
-            val sliderLeft = activePx / 2F
-            val sliderLength = (size.width - decorationPx).coerceAtLeast(1F)
+            val geometry = sliderTrackGeometry(
+                width = size.width.toFloat(),
+                defaultActive = style.defaultSize.active,
+                defaultInactive = style.defaultSize.inactive,
+                density = density
+            )
+            val sliderLeft = geometry.left
+            val sliderLength = geometry.length
 
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)

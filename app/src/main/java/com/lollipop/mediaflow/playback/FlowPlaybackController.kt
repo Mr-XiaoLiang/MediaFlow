@@ -14,9 +14,13 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.lollipop.mediaflow.playback.waveform.LocalAudioWaveformExtractor
+import com.lollipop.mediaflow.playback.waveform.StreamingWaveformAudioProcessor
+import com.lollipop.mediaflow.playback.waveform.WaveformDefaultRenderersFactory
+import com.lollipop.mediaflow.playback.waveform.WaveformNextRenderersFactory
+import com.lollipop.mediaflow.playback.waveform.WaveformRepository
 import com.lollipop.mediaflow.tools.LLog.Companion.registerLog
 import com.lollipop.mediaflow.tools.Preferences
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 
 /**
  * Activity 级播放控制器（持 [PlayerPool] 与 [FlowPreloadController]）。
@@ -57,6 +61,13 @@ class FlowPlaybackController(private val activity: ComponentActivity) {
 
     /** 外圈 ±2 的预缓存调度。 */
     val preload = FlowPreloadController(activity)
+
+    /** 音量曲线仓库与流式采集器（本地与在线共享 500 条 LRU）。 */
+    val waveformRepository = WaveformRepository(
+        context = activity.applicationContext,
+        extractor = LocalAudioWaveformExtractor(activity.applicationContext)
+    )
+    val waveformProcessor = StreamingWaveformAudioProcessor()
 
     private val lifecycleObserver = LifecycleEventObserver { _, event ->
         when (event) {
@@ -105,6 +116,8 @@ class FlowPlaybackController(private val activity: ComponentActivity) {
     fun release() {
         activity.lifecycle.removeObserver(lifecycleObserver)
         preload.release()
+        waveformProcessor.setCollector(null)
+        waveformRepository.release()
         playerPool.release()
         log.i("release")
     }
@@ -117,9 +130,9 @@ class FlowPlaybackController(private val activity: ComponentActivity) {
      */
     private fun buildPlayer(): ExoPlayer {
         val renderersFactory = if (Preferences.useNextPlayerDecoder.get()) {
-            NextRenderersFactory(activity)
+            WaveformNextRenderersFactory(activity, waveformProcessor)
         } else {
-            DefaultRenderersFactory(activity)
+            WaveformDefaultRenderersFactory(activity, waveformProcessor)
         }
         renderersFactory.apply {
             setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)

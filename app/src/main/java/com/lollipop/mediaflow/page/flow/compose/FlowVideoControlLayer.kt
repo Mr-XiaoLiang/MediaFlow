@@ -57,6 +57,8 @@ import com.lollipop.mediaflow.page.flow.compose.control.FlowSliderColor
 import com.lollipop.mediaflow.page.flow.compose.control.FlowSliderSize
 import com.lollipop.mediaflow.page.flow.compose.control.FlowSliderStyle
 import com.lollipop.mediaflow.page.flow.compose.control.FlowSliderTouchMode
+import com.lollipop.mediaflow.page.flow.compose.control.FlowWaveformCanvas
+import com.lollipop.mediaflow.playback.waveform.VolumeWaveformData
 import com.lollipop.mediaflow.ui.archiveIcon
 import com.lollipop.mediaflow.ui.home.plainTextStyle
 import com.lollipop.mediaflow.ui.theme.currentThemeColor
@@ -103,7 +105,9 @@ data class FlowVideoControlState(
      * 触摸 seek 期间，两侧按钮的文本会被 [rewindLabel] / [forwardLabel] 覆盖（与旧实现同一处文本变化）。
      */
     val quickSeekSeconds: Int? = null,
-    val osd: FlowOsdState? = null
+    val osd: FlowOsdState? = null,
+    /** 音量曲线数据；null 表示不显示（开关关闭或尚无数据）。 */
+    val waveform: VolumeWaveformData? = null
 )
 
 /**
@@ -258,10 +262,10 @@ fun FlowVideoControlLayer(
                 )
             }
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(BottomRowHeight),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth(),
+                // 底部对齐：波形在滑块上方生长，滑块与本行底部位置保持不变，
+                // 从而不影响左右按钮列原有的 BottomRowHeight 内边距布局。
+                verticalAlignment = Alignment.Bottom
             ) {
                 // 两侧「快退 / 快进」按钮：`isQuickForwardEnable` 时常驻（对齐旧 `initQuickForward`），
                 // 点击 seek ±quickSeekSeconds；触摸 seek 期间文本被 +/-xxS 覆盖。
@@ -272,18 +276,40 @@ fun FlowVideoControlLayer(
                         onClick = onQuickRewind
                     )
                 }
-                FlowProgressSlider(
-                    progress = state.progress,
-                    onProgressChange = onSeekProgress,
-                    onTouchDown = onSeekTouchDown,
-                    onTouchUp = onSeekTouchUp,
-                    touchMode = sliderTouchMode,
-                    style = sliderStyle,
+                // 波形与滑块共用 weight(1F) 及水平 padding，保证左右端点严格对齐。
+                Column(
                     modifier = Modifier
                         .weight(1F)
-                        .height(BottomRowHeight)
                         .padding(horizontal = SliderHorizontalPadding)
-                )
+                ) {
+                    val waveform = state.waveform
+                    if (waveform != null) {
+                        FlowWaveformCanvas(
+                            data = waveform,
+                            style = sliderStyle,
+                            baseColor = themeColor.buttonSlider,
+                            progress = state.progress,
+                            touchMode = sliderTouchMode,
+                            onProgressChange = onSeekProgress,
+                            onTouchDown = onSeekTouchDown,
+                            onTouchUp = onSeekTouchUp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(WaveformHeight)
+                        )
+                    }
+                    FlowProgressSlider(
+                        progress = state.progress,
+                        onProgressChange = onSeekProgress,
+                        onTouchDown = onSeekTouchDown,
+                        onTouchUp = onSeekTouchUp,
+                        touchMode = sliderTouchMode,
+                        style = sliderStyle,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(BottomRowHeight)
+                    )
+                }
                 if (quickSeek != null) {
                     FlowQuickSeekHint(
                         text = state.forwardLabel.ifEmpty { "+${quickSeek}S" },
@@ -494,6 +520,9 @@ private const val OsdVerticalBias = 0.3F
 
 /** 底部行高度（`progressSlider` 的 46dp）。 */
 private val BottomRowHeight = 46.dp
+
+/** 音量曲线高度（独立于进度条，向下紧贴滑块）。 */
+private val WaveformHeight = 24.dp
 
 /** 控件按钮点击区尺寸（旧 XML 的 48dp）。 */
 private val BottomIconSize = 48.dp

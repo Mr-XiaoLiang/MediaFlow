@@ -507,6 +507,7 @@ class PreferencesActivity : BasicComposeActivity() {
         val isShowTuneBtn by remember { Preferences.isShowTuneBtn.state }
         val isShowSeekOsd by remember { Preferences.isShowSeekOsd.state }
         val isShowVideoProgressText by remember { Preferences.isShowVideoProgressText.state }
+        val isShowVolumeWaveform by remember { Preferences.isShowVolumeWaveform.state }
 
         PreferencesSwitch(
             name = stringResource(id = R.string.label_play_is_show_back_button),
@@ -614,6 +615,16 @@ class PreferencesActivity : BasicComposeActivity() {
             isChecked = isShowVideoProgressText
         ) {
             Preferences.isShowVideoProgressText.set(it)
+        }
+
+        PreferencesDivider()
+
+        PreferencesSwitch(
+            name = stringResource(id = R.string.label_volume_waveform_enable),
+            summary = stringResource(id = R.string.summary_volume_waveform_enable),
+            isChecked = isShowVolumeWaveform
+        ) {
+            Preferences.isShowVolumeWaveform.set(it)
         }
     }
 

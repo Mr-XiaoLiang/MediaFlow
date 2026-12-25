@@ -405,6 +405,13 @@ object Preferences : PreferencesBasic() {
     }
 
     /**
+     * 是否开启视频音量曲线图
+     */
+    val isShowVolumeWaveform by lazy {
+        BooleanItem(name = "isShowVolumeWaveform", true)
+    }
+
+    /**
      * 是否开启触觉反馈（震动）。
      *
      * 仅作用于「无视觉反馈的模式进入」提示，详见 [com.lollipop.mediaflow.tools.AppHaptics]。

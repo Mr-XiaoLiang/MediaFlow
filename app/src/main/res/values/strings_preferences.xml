@@ -115,6 +115,8 @@
 
     <string name="label_video_progress_text_enable">Enable Video Progress Text</string>
     <string name="summary_video_progress_text_enable">When enabled, the textual progress of the video is shown above the progress bar on the video playback page</string>
+    <string name="label_volume_waveform_enable">Enable Volume Waveform</string>
+    <string name="summary_volume_waveform_enable">When enabled, a volume curve is shown above the progress bar to help identify silent segments</string>
 
     <string name="label_haptic_feedback_enable">Haptic Feedback</string>
     <string name="summary_haptic_feedback_enable">When enabled, a short vibration is given when entering operations that have no visual cue</string>
