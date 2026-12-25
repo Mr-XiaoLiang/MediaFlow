@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -288,14 +289,12 @@ fun FlowVideoControlLayer(
                             data = waveform,
                             style = sliderStyle,
                             baseColor = themeColor.buttonSlider,
-                            progress = state.progress,
-                            touchMode = sliderTouchMode,
-                            onProgressChange = onSeekProgress,
-                            onTouchDown = onSeekTouchDown,
-                            onTouchUp = onSeekTouchUp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(WaveformHeight)
+                                // 向下偏移进入滑块触摸区的空白，使曲线在视觉上紧贴进度条；
+                                // offset 同时移动命中区域，不改变布局高度与横轴几何。
+                                .offset(y = WaveformVerticalOffset)
                         )
                     }
                     FlowProgressSlider(
@@ -523,6 +522,9 @@ private val BottomRowHeight = 46.dp
 
 /** 音量曲线高度（独立于进度条，向下紧贴滑块）。 */
 private val WaveformHeight = 24.dp
+
+/** 音量曲线向下偏移量：进入滑块触摸区上方的空白，使视觉上贴近可见轨道。 */
+private val WaveformVerticalOffset = 8.dp
 
 /** 控件按钮点击区尺寸（旧 XML 的 48dp）。 */
 private val BottomIconSize = 48.dp
