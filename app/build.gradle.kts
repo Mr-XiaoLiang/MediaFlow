@@ -5,8 +5,8 @@ plugins {
 
 val versionMajor = 3
 val versionMinor = 2
-val versionPatch = 0
-val versionBeta = 1
+val versionPatch = 1
+val versionBeta = 0
 val versionCodeNumber = versionMajor * 10000 + versionMinor * 100 + versionPatch
 
 android {
