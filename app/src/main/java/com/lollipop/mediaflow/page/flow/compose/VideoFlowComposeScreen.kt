@@ -290,9 +290,10 @@ private fun FlowVideoPageItem(
     }
     var waveformCollector by remember { mutableStateOf<IncrementalWaveformCollector?>(null) }
 
-    /** seek 后同步流式采集器的媒体时间基准，并重置时间戳单调性基线。 */
-    fun syncWaveformPosition(positionUs: Long) {
-        controller.waveformProcessor.setBasePositionUs(positionUs)
+    /** seek 后同步当前 player 的流式采集器时间基准，并重置时间戳单调性基线。 */
+    fun syncWaveformPosition(positionUs: Long, targetPlayer: ExoPlayer? = player) {
+        val exo = targetPlayer ?: return
+        controller.waveformProcessorFor(exo)?.setBasePositionUs(positionUs)
         waveformCollector?.onSeek()
     }
 
@@ -447,8 +448,9 @@ private fun FlowVideoPageItem(
     // 音量曲线：按内存 → 存储 → 抓取取数；本地抓取失败或在线播放时挂载流式采集器。
     LaunchedEffect(player, isCurrent, isWaveformEnabled, waveformKey, durationReady) {
         val exo = player
-        if (!isCurrent || !isWaveformEnabled || exo == null || !durationReady) {
-            controller.waveformProcessor.setCollector(null)
+        val processor = exo?.let { controller.waveformProcessorFor(it) }
+        if (!isCurrent || !isWaveformEnabled || exo == null || processor == null || !durationReady) {
+            processor?.setCollector(null)
             waveformCollector = null
             return@LaunchedEffect
         }
@@ -458,7 +460,7 @@ private fun FlowVideoPageItem(
         }
         val repository = controller.waveformRepository
         val cached = repository.load(waveformKey, mediaUriString, isLocalMedia, duration)
-        controller.waveformProcessor.setBasePositionUs(exo.currentPosition * 1000L)
+        processor.setBasePositionUs(exo.currentPosition * 1000L)
 
         fun attachIncrementalCollector(initial: VolumeWaveformData?) {
             val collector = IncrementalWaveformCollector(
@@ -470,7 +472,7 @@ private fun FlowVideoPageItem(
                 initial = initial
             )
             waveformCollector = collector
-            controller.waveformProcessor.setCollector(collector)
+            processor.setCollector(collector)
         }
 
         if (isLocalMedia) {
@@ -487,13 +489,13 @@ private fun FlowVideoPageItem(
                     onComplete = {
                         withContext(Dispatchers.Main) {
                             waveformCollector = null
-                            controller.waveformProcessor.setCollector(null)
+                            processor.setCollector(null)
                         }
                     }
                 )
             } else {
                 waveformCollector = null
-                controller.waveformProcessor.setCollector(null)
+                processor.setCollector(null)
             }
         } else {
             attachIncrementalCollector(cached)
@@ -504,7 +506,7 @@ private fun FlowVideoPageItem(
         onDispose {
             waveformCollector?.flush()
             waveformCollector = null
-            controller.waveformProcessor.setCollector(null)
+            player?.let { controller.waveformProcessorFor(it)?.setCollector(null) }
         }
     }
 

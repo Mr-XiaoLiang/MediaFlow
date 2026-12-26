@@ -35,11 +35,17 @@ class StreamingWaveformAudioProcessor : BaseAudioProcessor() {
         basePositionUs = positionUs.coerceAtLeast(0L)
     }
 
-    override fun isActive(): Boolean = collector != null
+    override fun isActive(): Boolean {
+        return collector != null && outputAudioFormat != AudioProcessor.AudioFormat.NOT_SET
+    }
 
+    /**
+     * 不支持的 PCM 编码返回 [AudioProcessor.AudioFormat.NOT_SET] 使处理器进入禁用态，
+     * 绝不抛异常，避免影响音频渲染链路（长视频无声的严重回归）。
+     */
     override fun onConfigure(format: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (format.encoding != C.ENCODING_PCM_16BIT && format.encoding != C.ENCODING_PCM_FLOAT) {
-            throw AudioProcessor.UnhandledAudioFormatException(format)
+            return AudioProcessor.AudioFormat.NOT_SET
         }
         frameOffset = 0L
         return format
@@ -61,14 +67,12 @@ class StreamingWaveformAudioProcessor : BaseAudioProcessor() {
                     C.ENCODING_PCM_FLOAT -> WaveformPcmEncoding.PCM_FLOAT
                     else -> WaveformPcmEncoding.PCM_16BIT
                 }
-                // 复制一份交给采集器，原缓冲区原样透传下游，避免改动其位置与界限。
-                val duplicate = inputBuffer.duplicate()
-                duplicate.limit(duplicate.position() + frames * bytesPerFrame)
-                val copy = ByteBuffer.allocateDirect(frames * bytesPerFrame)
-                copy.put(duplicate)
-                copy.flip()
+                // 以 duplicate 只读视图交给采集器（消费视图不影响原缓冲区），
+                // 避免每 20ms 分配一次 DirectByteBuffer 带来的内存与 GC 压力。
+                val view = inputBuffer.duplicate()
+                view.limit(view.position() + frames * bytesPerFrame)
                 target.collect(
-                    pcm = copy,
+                    pcm = view,
                     encoding = encoding,
                     sampleRateHz = sampleRate,
                     channelCount = format.channelCount,

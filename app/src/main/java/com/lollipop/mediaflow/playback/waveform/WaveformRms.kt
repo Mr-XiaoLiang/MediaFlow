@@ -1,6 +1,7 @@
 package com.lollipop.mediaflow.playback.waveform
 
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.roundToInt
@@ -30,7 +31,8 @@ object WaveformRms {
     /**
      * 计算一段 PCM 的 RMS，并消费 [pcm] 的剩余字节。
      *
-     * 多声道按帧取各声道平均后下混为单声道；按小端序读取，与 Android 的 PCM 输出一致。
+     * 多声道按帧取各声道平均后下混为单声道；按小端序批量读取，并按 [RMS_FRAME_STRIDE]
+     * 抽帧计算，兼顾音量包络精度与长视频的解析耗时。
      */
     fun rms(
         pcm: ByteBuffer,
@@ -43,25 +45,36 @@ object WaveformRms {
             WaveformPcmEncoding.PCM_FLOAT -> 4
         }
         val frameBytes = channels * bytesPerSample
-        val frames = pcm.remaining() / frameBytes
+        val view = pcm.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        val frames = view.remaining() / frameBytes
         if (frames <= 0) {
             pcm.position(pcm.limit())
             return 0F
         }
         var sumSquares = 0F
-        repeat(frames) {
+        var sampledFrames = 0
+        var frame = 0
+        while (frame < frames) {
             var mono = 0F
             repeat(channels) {
                 mono += when (encoding) {
-                    WaveformPcmEncoding.PCM_16BIT -> readInt16Le(pcm)
-                    WaveformPcmEncoding.PCM_FLOAT -> readFloat32Le(pcm)
+                    WaveformPcmEncoding.PCM_16BIT -> view.short.toFloat() / 32768F
+                    WaveformPcmEncoding.PCM_FLOAT -> view.float
                 }
             }
             mono /= channels
             sumSquares += mono * mono
+            sampledFrames++
+            frame += RMS_FRAME_STRIDE
+            if (frame < frames) {
+                view.position(
+                    (view.position() + (RMS_FRAME_STRIDE - 1) * frameBytes)
+                        .coerceAtMost(view.limit())
+                )
+            }
         }
         pcm.position(pcm.limit())
-        return sqrt(sumSquares / frames)
+        return sqrt(sumSquares / sampledFrames)
     }
 
     /** 线性 RMS 转 dBFS；零值返回负无穷。 */
@@ -115,6 +128,37 @@ object WaveformRms {
         return (presentationTimeUs * VolumeWaveformData.BUCKET_COUNT / durationUs)
             .toInt()
             .coerceIn(0, VolumeWaveformData.BUCKET_COUNT - 1)
+    }
+
+    /**
+     * 按视频时长计算采样间隔：取 [maxIntervalUs] 与「时长均分到每桶」的较小值。
+     *
+     * 长视频（≥ `256 × maxIntervalUs`）保持固定间隔；短视频自动缩短到每个桶恰好一个采样窗口，
+     * 避免 256 点位 × 固定间隔覆盖不满时长而出现空桶。
+     */
+    fun adaptiveSampleIntervalUs(durationUs: Long, maxIntervalUs: Long): Long {
+        if (durationUs <= 0L) {
+            return maxIntervalUs.coerceAtLeast(1L)
+        }
+        val perBucketUs = durationUs / VolumeWaveformData.BUCKET_COUNT
+        return perBucketUs.coerceIn(1L, maxIntervalUs.coerceAtLeast(1L))
+    }
+
+    /**
+     * 判断时间戳是否落入按绝对时间均匀排布的采样窗口。
+     *
+     * 窗口起点位于 `k * intervalUs`，宽度为 [windowUs]；未被覆盖的最大间隙为
+     * `intervalUs - windowUs`，因此持续时间超过该间隙的声音必定被至少一个窗口捕获。
+     */
+    fun inSampleWindow(
+        presentationTimeUs: Long,
+        intervalUs: Long,
+        windowUs: Long
+    ): Boolean {
+        if (presentationTimeUs < 0L || intervalUs <= 0L || windowUs <= 0L) {
+            return false
+        }
+        return presentationTimeUs % intervalUs < windowUs
     }
 
     /**
@@ -185,15 +229,13 @@ object WaveformRms {
      * 合并离线抓取阶段性结果与随播放增量结果（逐桶取并集）。
      *
      * 一侧为「未采集」时取另一侧；两侧均有值时取较大者，保持「桶内短窗 RMS 最大值」语义，
-     * 避免一段静音覆盖另一来源捕获到的尖叫。若 [capture] 已为 FULL，则直接以 FULL 为准。
+     * 避免一段静音覆盖另一来源捕获到的尖叫。若 [capture] 已为 FULL，结果仍标记 FULL，
+     * 但保留播放期间已采集到的更高峰值，防止抽样窗口漏掉短促尖叫。
      */
     fun merge(
         capture: VolumeWaveformData?,
         stream: VolumeWaveformData?
     ): VolumeWaveformData? {
-        if (capture?.isComplete == true) {
-            return capture
-        }
         val primary = capture ?: stream ?: return null
         val values = ByteArray(VolumeWaveformData.BUCKET_COUNT) {
             VolumeWaveformData.UNKNOWN_VALUE.toByte()
@@ -212,20 +254,14 @@ object WaveformRms {
                 filled++
             }
         }
-        return primary.copy(values = values, recordedCount = filled, isComplete = false)
+        val isComplete = capture?.isComplete == true
+        return primary.copy(
+            values = values,
+            recordedCount = if (isComplete) VolumeWaveformData.BUCKET_COUNT else filled,
+            isComplete = isComplete
+        )
     }
 
-    private fun readInt16Le(buffer: ByteBuffer): Float {
-        val low = buffer.get().toInt() and 0xFF
-        val high = buffer.get().toInt() and 0xFF
-        return (low or (high shl 8)).toShort().toFloat() / 32768F
-    }
-
-    private fun readFloat32Le(buffer: ByteBuffer): Float {
-        val b0 = buffer.get().toInt() and 0xFF
-        val b1 = buffer.get().toInt() and 0xFF
-        val b2 = buffer.get().toInt() and 0xFF
-        val b3 = buffer.get().toInt() and 0xFF
-        return Float.fromBits(b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24))
-    }
+    /** RMS 抽帧步长：每 4 帧取 1 帧，音量包络精度足够且计算量降为 1/4。 */
+    const val RMS_FRAME_STRIDE = 4
 }

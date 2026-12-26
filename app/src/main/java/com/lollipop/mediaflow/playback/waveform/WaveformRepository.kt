@@ -10,6 +10,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -108,25 +110,28 @@ class WaveformRepository(
             return
         }
         scope.launch(Dispatchers.IO) {
-            try {
-                val result = extractor.extract(key, uri, durationMs) { progress ->
-                    updateCapture(progress.copy(isComplete = false))
-                }
-                if (isActive && result != null) {
-                    withContext(Dispatchers.Main) {
-                        finishCapture(result.copy(isComplete = true))
+            // 全进程串行抓取：避免切页时多个解码任务同时与播放争抢系统解码器
+            extractionSemaphore.withPermit {
+                try {
+                    val result = extractor.extract(key, uri, durationMs) { progress ->
+                        updateCapture(progress.copy(isComplete = false))
                     }
-                    onComplete()
-                } else if (isActive) {
-                    onFailure()
+                    if (isActive && result != null) {
+                        withContext(Dispatchers.Main) {
+                            finishCapture(result.copy(isComplete = true))
+                        }
+                        onComplete()
+                    } else if (isActive) {
+                        onFailure()
+                    }
+                } catch (_: Throwable) {
+                    if (isActive) {
+                        onFailure()
+                    }
+                } finally {
+                    inFlight.remove(key, gate)
+                    gate.complete(Unit)
                 }
-            } catch (_: Throwable) {
-                if (isActive) {
-                    onFailure()
-                }
-            } finally {
-                inFlight.remove(key, gate)
-                gate.complete(Unit)
             }
         }
     }
@@ -181,11 +186,14 @@ class WaveformRepository(
         }
     }
 
-    /** 抓取成功：以 FULL 覆盖并集并落盘，清空增量源。 */
+    /** 抓取成功：合并播放期间已采到的峰值，以 FULL 落盘并停止增量。 */
     private fun finishCapture(data: VolumeWaveformData) {
-        captureData = data
+        val full = WaveformRms.merge(data, streamData)
+            ?.copy(isComplete = true)
+            ?: data
+        captureData = full
         streamData = null
-        publish(data, writeDisk = true)
+        publish(full, writeDisk = true)
     }
 
     /** 计算并集并按需节流落盘（主线程执行）。 */
@@ -217,6 +225,8 @@ class WaveformRepository(
     }
 
     companion object {
+        /** 离线抓取全局串行信号量，避免与播放争抢系统解码器。 */
+        private val extractionSemaphore = Semaphore(1)
         private const val DISK_DIR_NAME = "waveform"
         private const val DURATION_TOLERANCE_MS = 1000L
         private const val DISK_WRITE_BUCKET_STEP = 32

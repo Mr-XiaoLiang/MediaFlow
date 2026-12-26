@@ -107,6 +107,35 @@ class WaveformRmsTest {
     }
 
     @Test
+    fun inSampleWindow_usesAbsoluteGrid() {
+        val interval = 500_000L
+        val window = 20_000L
+        assertTrue(WaveformRms.inSampleWindow(0L, interval, window))
+        assertTrue(WaveformRms.inSampleWindow(19_999L, interval, window))
+        assertFalse(WaveformRms.inSampleWindow(20_000L, interval, window))
+        assertFalse(WaveformRms.inSampleWindow(499_999L, interval, window))
+        assertTrue(WaveformRms.inSampleWindow(500_000L, interval, window))
+        assertTrue(WaveformRms.inSampleWindow(1_000_005L, interval, window))
+        assertFalse(WaveformRms.inSampleWindow(-1L, interval, window))
+    }
+
+    @Test
+    fun adaptiveSampleInterval_shortensForShortVideos() {
+        val maxInterval = 500_000L
+        // 2 小时：保持 500ms
+        assertEquals(maxInterval, WaveformRms.adaptiveSampleIntervalUs(7_200_000_000L, maxInterval))
+        // 128 秒：恰好 500ms
+        assertEquals(maxInterval, WaveformRms.adaptiveSampleIntervalUs(128_000_000L, maxInterval))
+        // 60 秒：60s / 256
+        assertEquals(60_000_000L / 256, WaveformRms.adaptiveSampleIntervalUs(60_000_000L, maxInterval))
+        // 5 秒：5s / 256，窗口会自适应等于间隔
+        assertEquals(5_000_000L / 256, WaveformRms.adaptiveSampleIntervalUs(5_000_000L, maxInterval))
+        // 极短视频不越界为 0
+        assertTrue(WaveformRms.adaptiveSampleIntervalUs(100L, maxInterval) >= 1L)
+        assertEquals(maxInterval, WaveformRms.adaptiveSampleIntervalUs(0L, maxInterval))
+    }
+
+    @Test
     fun merge_unionsCaptureAndStreamAndKeepsPeak() {
         fun data(vararg entries: Pair<Int, Int>, isComplete: Boolean = false): VolumeWaveformData {
             val values = ByteArray(VolumeWaveformData.BUCKET_COUNT) {
@@ -138,7 +167,10 @@ class WaveformRmsTest {
 
         val full = data(0 to 10, isComplete = true)
         val authoritative = WaveformRms.merge(full, merged)
-        assertEquals(full, authoritative)
+        assertEquals(true, authoritative?.isComplete)
+        assertEquals(VolumeWaveformData.BUCKET_COUNT, authoritative?.recordedCount)
+        assertEquals(30, authoritative?.valueAt(0)) // 保留播放期已采到的更高峰值
+        assertEquals(180, authoritative?.valueAt(1))
     }
 
     @Test

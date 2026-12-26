@@ -62,12 +62,26 @@ class FlowPlaybackController(private val activity: ComponentActivity) {
     /** 外圈 ±2 的预缓存调度。 */
     val preload = FlowPreloadController(activity)
 
-    /** 音量曲线仓库与流式采集器（本地与在线共享 500 条 LRU）。 */
+    /** 音量曲线仓库（本地与在线共享 500 条 LRU）。 */
     val waveformRepository = WaveformRepository(
         context = activity.applicationContext,
         extractor = LocalAudioWaveformExtractor(activity.applicationContext)
     )
-    val waveformProcessor = StreamingWaveformAudioProcessor()
+
+    /**
+     * 每个 player 独享一个 [StreamingWaveformAudioProcessor]。
+     *
+     * `BaseAudioProcessor` 持有输入 / 输出格式与缓冲区等可变状态，Media3 要求一个实例
+     * 只能挂在一个 AudioSink 上；若跨 player 共享，并发调用会互相覆写输出缓冲区，
+     * 导致音频断续、无声或杂音。
+     */
+    private val waveformProcessors = java.util.IdentityHashMap<ExoPlayer, StreamingWaveformAudioProcessor>()
+
+    /** 取指定 player 对应的采集处理器；该 player 不属于本池时返回 null。 */
+    @MainThread
+    fun waveformProcessorFor(player: ExoPlayer): StreamingWaveformAudioProcessor? {
+        return synchronized(waveformProcessors) { waveformProcessors[player] }
+    }
 
     private val lifecycleObserver = LifecycleEventObserver { _, event ->
         when (event) {
@@ -116,7 +130,10 @@ class FlowPlaybackController(private val activity: ComponentActivity) {
     fun release() {
         activity.lifecycle.removeObserver(lifecycleObserver)
         preload.release()
-        waveformProcessor.setCollector(null)
+        synchronized(waveformProcessors) {
+            waveformProcessors.values.forEach { it.setCollector(null) }
+            waveformProcessors.clear()
+        }
         waveformRepository.release()
         playerPool.release()
         log.i("release")
@@ -129,10 +146,11 @@ class FlowPlaybackController(private val activity: ComponentActivity) {
      * - 数据源：统一交给 [SchemeDataSource]（远程缓存、本地直读）；
      */
     private fun buildPlayer(): ExoPlayer {
+        val processor = StreamingWaveformAudioProcessor()
         val renderersFactory = if (Preferences.useNextPlayerDecoder.get()) {
-            WaveformNextRenderersFactory(activity, waveformProcessor)
+            WaveformNextRenderersFactory(activity, processor)
         } else {
-            WaveformDefaultRenderersFactory(activity, waveformProcessor)
+            WaveformDefaultRenderersFactory(activity, processor)
         }
         renderersFactory.apply {
             setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
@@ -145,6 +163,7 @@ class FlowPlaybackController(private val activity: ComponentActivity) {
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .apply {
+                synchronized(waveformProcessors) { waveformProcessors[this] = processor }
                 // 循环模式取自偏好（默认单曲循环），与旧 `VideoManager.play` 的口径一致；
                 // 非循环时「播完自动切下一个」由页面监听 STATE_ENDED 实现
                 repeatMode = if (Preferences.isLoopPlayback.get()) {
