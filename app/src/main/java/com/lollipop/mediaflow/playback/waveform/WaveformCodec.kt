@@ -13,7 +13,8 @@ import java.nio.charset.StandardCharsets
 object WaveformCodec {
 
     private const val MAGIC = 0x57415646 // "WAVF"
-    private const val VERSION = 1
+    /** 版本 2：本地抽样加入预热帧，旧版孤立帧解码结果作废并触发重算。 */
+    private const val VERSION = 2
 
     fun encode(data: VolumeWaveformData): ByteArray {
         val keyBytes = data.key.toByteArray(StandardCharsets.UTF_8)

@@ -20,10 +20,12 @@ import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 private fun buildWaveformAudioSink(
     context: Context,
     enableFloatOutput: Boolean,
+    enableAudioOutputPlaybackParameters: Boolean,
     processor: AudioProcessor
 ): AudioSink {
     return DefaultAudioSink.Builder(context)
         .setEnableFloatOutput(enableFloatOutput)
+        .setEnableAudioOutputPlaybackParameters(enableAudioOutputPlaybackParameters)
         .setAudioProcessors(arrayOf(processor))
         .build()
 }
@@ -40,7 +42,7 @@ class WaveformDefaultRenderersFactory(
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean
     ): AudioSink {
-        return buildWaveformAudioSink(context, enableFloatOutput, processor)
+        return buildWaveformAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams, processor)
     }
 }
 
@@ -56,6 +58,6 @@ class WaveformNextRenderersFactory(
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean
     ): AudioSink {
-        return buildWaveformAudioSink(context, enableFloatOutput, processor)
+        return buildWaveformAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams, processor)
     }
 }

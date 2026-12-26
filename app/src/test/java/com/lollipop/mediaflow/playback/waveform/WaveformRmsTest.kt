@@ -107,19 +107,6 @@ class WaveformRmsTest {
     }
 
     @Test
-    fun inSampleWindow_usesAbsoluteGrid() {
-        val interval = 500_000L
-        val window = 20_000L
-        assertTrue(WaveformRms.inSampleWindow(0L, interval, window))
-        assertTrue(WaveformRms.inSampleWindow(19_999L, interval, window))
-        assertFalse(WaveformRms.inSampleWindow(20_000L, interval, window))
-        assertFalse(WaveformRms.inSampleWindow(499_999L, interval, window))
-        assertTrue(WaveformRms.inSampleWindow(500_000L, interval, window))
-        assertTrue(WaveformRms.inSampleWindow(1_000_005L, interval, window))
-        assertFalse(WaveformRms.inSampleWindow(-1L, interval, window))
-    }
-
-    @Test
     fun adaptiveSampleInterval_shortensForShortVideos() {
         val maxInterval = 500_000L
         // 2 小时：保持 500ms

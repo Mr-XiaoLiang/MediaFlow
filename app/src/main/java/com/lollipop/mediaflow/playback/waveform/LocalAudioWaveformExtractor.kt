@@ -6,6 +6,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.Process
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -14,13 +15,16 @@ import kotlinx.coroutines.withContext
 /**
  * 本地视频离线音量抓取（[LocalWaveformExtractor] 的系统解码实现）。
  *
- * 为避免长视频全量解码占用解码器并拖慢播放，采用**按绝对时间栅格抽样解码**：
- * 采样间隔取 `min(500ms, 视频时长 / 256)`，窗口宽度取 `min(20ms, 采样间隔)`，
- * 仅将落在窗口内的压缩音频帧送入 [MediaCodec]，其余帧直接由 [MediaExtractor.advance] 跳过。
- * 长视频未覆盖的最大间隙为 `500ms - 20ms = 480ms`，持续 480ms 以上的声音必定被捕获；
- * 短视频（< 128 秒）自动缩短间隔，保证 256 个桶每桶至少有一个采样窗口。
- * 采样窗口按 `presentationTimeUs` 归入 256 桶，桶值取该桶内所有窗口的最大值，
- * 与随播放增量采集口径一致；两者在仓库层取并集。
+ * 为避免长视频全量解码占用解码器并拖慢播放，采用**采样时刻锚定最近帧**的抽样解码：
+ * 采样间隔取 `min(500ms, 视频时长 / 256)`，每个采样时刻 `k × 间隔` 取「不早于该时刻的第一帧」
+ * 送入 [MediaCodec]。每个锚点前先连续解码 [PRE_ROLL_US] 时长的预热帧，保证 HE-AAC 的 SBR、
+ * MP3 位池等需要连续帧状态的编码器正确解码，避免孤立帧解出静音导致曲线贴底。
+ * 其余压缩帧直接由 [MediaExtractor.advance] 跳过。
+ * 不依赖固定窗口宽度，因此不会因帧间隔大于窗口而漏窗；长视频相邻采样时刻的最大间隙约
+ * `间隔 + 单帧时长`（约 520ms），持续 520ms 以上的声音必定被捕获；
+ * 短视频（< 128 秒）自动缩短间隔，保证 256 个桶每桶至少对应一个采样时刻，极短视频退化为全量解码。
+ * 输出帧按 PCM 时长展开到其覆盖的桶（短视频一帧可能覆盖多个桶），
+ * 桶值取该桶内所有采样的最大值，与随播放增量采集口径一致；两者在仓库层取并集。
  *
  * 抓取过程中按固定间隔回调 [onProgress] 供曲线增量呈现，结束后按整条峰值决定温和自适应上限。
  * 无音轨时返回全 0 的 FULL 结果。
@@ -33,59 +37,67 @@ class LocalAudioWaveformExtractor(private val context: Context) : LocalWaveformE
         durationMs: Long,
         onProgress: (VolumeWaveformData) -> Unit
     ): VolumeWaveformData? = withContext(Dispatchers.IO) {
-        val fileDescriptor = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")
-            ?: return@withContext null
-        val extractor = MediaExtractor()
-        var codec: MediaCodec? = null
+        // 降为后台优先级，避免离线抓取与播放争抢 CPU / 解码器调度
+        val threadId = Process.myTid()
+        val originalPriority = Process.getThreadPriority(threadId)
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
         try {
-            fileDescriptor.use { pfd ->
-                extractor.setDataSource(pfd.fileDescriptor)
-                val audioTrack = (0 until extractor.trackCount).firstOrNull { index ->
-                    extractor.getTrackFormat(index)
-                        .getString(MediaFormat.KEY_MIME)
-                        ?.startsWith("audio/") == true
-                } ?: return@withContext silentFullResult(key, uri, durationMs)
+            val fileDescriptor = context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")
+                ?: return@withContext null
+            val extractor = MediaExtractor()
+            var codec: MediaCodec? = null
+            try {
+                fileDescriptor.use { pfd ->
+                    extractor.setDataSource(pfd.fileDescriptor)
+                    val audioTrack = (0 until extractor.trackCount).firstOrNull { index ->
+                        extractor.getTrackFormat(index)
+                            .getString(MediaFormat.KEY_MIME)
+                            ?.startsWith("audio/") == true
+                    } ?: return@withContext silentFullResult(key, uri, durationMs)
 
-                val format = extractor.getTrackFormat(audioTrack)
-                val mime = format.getString(MediaFormat.KEY_MIME) ?: return@withContext null
-                val timelineUs = if (durationMs > 0L) {
-                    durationMs * 1000L
-                } else {
-                    format.getLong(MediaFormat.KEY_DURATION)
-                }
-                if (timelineUs <= 0L) {
-                    return@withContext null
-                }
-                extractor.selectTrack(audioTrack)
+                    val format = extractor.getTrackFormat(audioTrack)
+                    val mime = format.getString(MediaFormat.KEY_MIME) ?: return@withContext null
+                    val timelineUs = if (durationMs > 0L) {
+                        durationMs * 1000L
+                    } else {
+                        format.getLong(MediaFormat.KEY_DURATION)
+                    }
+                    if (timelineUs <= 0L) {
+                        return@withContext null
+                    }
+                    extractor.selectTrack(audioTrack)
 
-                val decoder = MediaCodec.createDecoderByType(mime)
-                codec = decoder
-                decoder.configure(format, null, null, 0)
-                decoder.start()
-                decodeSampled(
-                    decoder = decoder,
-                    extractor = extractor,
-                    initialFormat = format,
-                    timelineUs = timelineUs,
-                    key = key,
-                    uri = uri,
-                    durationMs = durationMs,
-                    onProgress = onProgress
-                )
+                    val decoder = MediaCodec.createDecoderByType(mime)
+                    codec = decoder
+                    decoder.configure(format, null, null, 0)
+                    decoder.start()
+                    decodeSampled(
+                        decoder = decoder,
+                        extractor = extractor,
+                        initialFormat = format,
+                        timelineUs = timelineUs,
+                        key = key,
+                        uri = uri,
+                        durationMs = durationMs,
+                        onProgress = onProgress
+                    )
+                }
+            } catch (_: Throwable) {
+                null
+            } finally {
+                try {
+                    codec?.release()
+                } catch (_: Throwable) {
+                    // 释放失败不影响已产出的曲线数据
+                }
+                try {
+                    extractor.release()
+                } catch (_: Throwable) {
+                    // 释放失败不影响已产出的曲线数据
+                }
             }
-        } catch (_: Throwable) {
-            null
         } finally {
-            try {
-                codec?.release()
-            } catch (_: Throwable) {
-                // 释放失败不影响已产出的曲线数据
-            }
-            try {
-                extractor.release()
-            } catch (_: Throwable) {
-                // 释放失败不影响已产出的曲线数据
-            }
+            Process.setThreadPriority(threadId, originalPriority)
         }
     }
 
@@ -108,12 +120,13 @@ class LocalAudioWaveformExtractor(private val context: Context) : LocalWaveformE
         var eosQueued = false
         var outputDone = false
         var lastPublishMs = 0L
-        // 长视频固定 500ms 间隔；短视频自动缩短为「时长 / 256」，保证每桶至少采到一个窗口
+        // 长视频固定 500ms 间隔；短视频自动缩短为「时长 / 256」，保证每桶至少一个采样时刻
         val sampleIntervalUs = WaveformRms.adaptiveSampleIntervalUs(
             durationUs = timelineUs,
             maxIntervalUs = SAMPLE_INTERVAL_US
         )
-        val sampleWindowUs = SAMPLE_WINDOW_US.coerceAtMost(sampleIntervalUs)
+        var nextSampleUs = 0L
+        var inSampleWindow = false
 
         while (!outputDone && currentCoroutineContext().isActive) {
             if (!eosQueued) {
@@ -125,29 +138,34 @@ class LocalAudioWaveformExtractor(private val context: Context) : LocalWaveformE
                         )
                         eosQueued = true
                     }
-                } else if (!WaveformRms.inSampleWindow(
-                        extractor.sampleTime,
-                        sampleIntervalUs,
-                        sampleWindowUs
-                    )
-                ) {
-                    // 非采样窗口的压缩帧直接跳过，不占用解码器
-                    hasMoreSamples = extractor.advance()
                 } else {
-                    val inputIndex = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
-                    if (inputIndex >= 0) {
-                        val inputBuffer = decoder.getInputBuffer(inputIndex) ?: return null
-                        inputBuffer.clear()
-                        val pts = extractor.sampleTime
-                        val size = extractor.readSampleData(inputBuffer, 0)
+                    val pts = extractor.sampleTime
+                    if (!inSampleWindow && pts < nextSampleUs - PRE_ROLL_US) {
+                        // 采样窗口之前的压缩帧直接跳过，不占用解码器
                         hasMoreSamples = extractor.advance()
-                        if (size > 0) {
-                            decoder.queueInputBuffer(inputIndex, 0, size, pts, 0)
-                        } else {
-                            decoder.queueInputBuffer(
-                                inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                            )
-                            eosQueued = true
+                    } else {
+                        val inputIndex = decoder.dequeueInputBuffer(DEQUEUE_TIMEOUT_US)
+                        if (inputIndex >= 0) {
+                            val inputBuffer = decoder.getInputBuffer(inputIndex) ?: return null
+                            inputBuffer.clear()
+                            if (pts >= nextSampleUs) {
+                                // 到达锚点帧：推进到下一个采样时刻并结束当前采样窗口
+                                nextSampleUs = (pts / sampleIntervalUs + 1L) * sampleIntervalUs
+                                inSampleWindow = false
+                            } else {
+                                // 锚点之前的预热帧：保持解码器状态连续（HE-AAC 的 SBR / MP3 位池等）
+                                inSampleWindow = true
+                            }
+                            val size = extractor.readSampleData(inputBuffer, 0)
+                            hasMoreSamples = extractor.advance()
+                            if (size > 0) {
+                                decoder.queueInputBuffer(inputIndex, 0, size, pts, 0)
+                            } else {
+                                decoder.queueInputBuffer(
+                                    inputIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                )
+                                eosQueued = true
+                            }
                         }
                     }
                 }
@@ -174,15 +192,26 @@ class LocalAudioWaveformExtractor(private val context: Context) : LocalWaveformE
                         ) {
                             outputBuffer.position(bufferInfo.offset)
                             outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
-                            val bucket = WaveformRms.bucketIndex(
+                            val bytesPerSample = if (encoding == WaveformPcmEncoding.PCM_FLOAT) 4 else 2
+                            val frameBytes = bytesPerSample * channelCount.coerceAtLeast(1)
+                            val frameCount = bufferInfo.size / frameBytes.coerceAtLeast(1)
+                            val durationUs = frameCount * 1_000_000L /
+                                sampleRateHz.coerceAtLeast(1)
+                            val startBucket = WaveformRms.bucketIndex(
                                 bufferInfo.presentationTimeUs,
+                                timelineUs
+                            )
+                            val endBucket = WaveformRms.bucketIndex(
+                                bufferInfo.presentationTimeUs + durationUs,
                                 timelineUs
                             )
                             val db = WaveformRms.dbfs(
                                 WaveformRms.rms(outputBuffer, encoding, channelCount)
                             )
-                            if (db > peakDb[bucket]) {
-                                peakDb[bucket] = db
+                            for (bucket in startBucket..endBucket) {
+                                if (db > peakDb[bucket]) {
+                                    peakDb[bucket] = db
+                                }
                             }
                             val now = System.currentTimeMillis()
                             if (now - lastPublishMs >= PUBLISH_INTERVAL_MS) {
@@ -265,9 +294,9 @@ class LocalAudioWaveformExtractor(private val context: Context) : LocalWaveformE
         private const val DEQUEUE_TIMEOUT_US = 1_000L
         private const val PUBLISH_INTERVAL_MS = 200L
         private const val DEFAULT_SAMPLE_RATE_HZ = 48_000
-        /** 采样间隔（微秒）：每 500ms 采一个窗口，保证持续 480ms 以上的声音必定被捕获。 */
+        /** 采样间隔（微秒）：每 500ms 锚定一帧，长视频保证持续约 520ms 以上的声音必被捕获。 */
         const val SAMPLE_INTERVAL_US = 500_000L
-        /** 采样窗口宽度（微秒）：20ms，覆盖一个 AAC 帧。 */
-        const val SAMPLE_WINDOW_US = 20_000L
+        /** 锚点前的连续预热时长（微秒），用于恢复 HE-AAC 的 SBR / MP3 位池等解码器状态。 */
+        private const val PRE_ROLL_US = 90_000L
     }
 }

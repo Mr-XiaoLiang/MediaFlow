@@ -13,6 +13,9 @@ enum class WaveformPcmEncoding {
  *
  * 本地降级与在线增量采集共用此接口；[collect] 可消费（读取位置前移）[pcm]，
  * 调用方负责在每次调用前重置缓冲区位置与字节序。
+ *
+ * 约束：[collect] 在播放器的音频线程上同步调用，**不得执行阻塞操作、磁盘 IO 或加锁等待**，
+ * 只允许做轻量计算与投递异步任务，否则会拖慢音频渲染。
  */
 interface WaveformCollector {
 

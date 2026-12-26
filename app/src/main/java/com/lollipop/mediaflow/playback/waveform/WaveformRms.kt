@@ -145,23 +145,6 @@ object WaveformRms {
     }
 
     /**
-     * 判断时间戳是否落入按绝对时间均匀排布的采样窗口。
-     *
-     * 窗口起点位于 `k * intervalUs`，宽度为 [windowUs]；未被覆盖的最大间隙为
-     * `intervalUs - windowUs`，因此持续时间超过该间隙的声音必定被至少一个窗口捕获。
-     */
-    fun inSampleWindow(
-        presentationTimeUs: Long,
-        intervalUs: Long,
-        windowUs: Long
-    ): Boolean {
-        if (presentationTimeUs < 0L || intervalUs <= 0L || windowUs <= 0L) {
-            return false
-        }
-        return presentationTimeUs % intervalUs < windowUs
-    }
-
-    /**
      * 将子窗音量按「桶内最大值」合并进 [values]（原地写入）。
      *
      * 返回 true 表示该桶原先为「未采集」，供调用方统计新增覆盖数。

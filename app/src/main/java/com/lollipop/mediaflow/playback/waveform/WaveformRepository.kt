@@ -59,7 +59,7 @@ class WaveformRepository(
     private var streamData: VolumeWaveformData? = null
 
     /** 按内存 → 磁盘顺序取数，命中即刷新两级缓存并设为当前状态。 */
-    fun load(
+    suspend fun load(
         key: String,
         uri: String,
         isLocal: Boolean,
@@ -71,7 +71,8 @@ class WaveformRepository(
             synchronized(diskWriteCounts) { diskWriteCounts.clear() }
         }
         activeKey = key
-        val cached = memory.get(key) ?: disk.get(key)?.also { memory.put(it) }
+        val cached = memory.get(key)
+            ?: withContext(Dispatchers.IO) { disk.get(key) }?.also { memory.put(it) }
         val valid = cached?.takeIf {
             it.uri == uri &&
                 it.isLocal == isLocal &&
@@ -79,7 +80,7 @@ class WaveformRepository(
         }
         if (cached != null && valid == null) {
             memory.remove(key)
-            disk.remove(key)
+            withContext(Dispatchers.IO) { disk.remove(key) }
         }
         captureData = valid?.takeIf { it.isLocal }
         streamData = valid?.takeIf { !it.isLocal }

@@ -521,10 +521,10 @@ private const val OsdVerticalBias = 0.3F
 private val BottomRowHeight = 46.dp
 
 /** 音量曲线高度（独立于进度条，向下紧贴滑块）。 */
-private val WaveformHeight = 24.dp
+private val WaveformHeight = 16.dp
 
 /** 音量曲线向下偏移量：进入滑块触摸区上方的空白，使视觉上贴近可见轨道。 */
-private val WaveformVerticalOffset = 8.dp
+private val WaveformVerticalOffset = 12.dp
 
 /** 控件按钮点击区尺寸（旧 XML 的 48dp）。 */
 private val BottomIconSize = 48.dp
