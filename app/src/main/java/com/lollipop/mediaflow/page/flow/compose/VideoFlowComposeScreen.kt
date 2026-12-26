@@ -53,6 +53,7 @@ import com.lollipop.mediaflow.playback.FlowPipActions
 import com.lollipop.mediaflow.playback.FlowPlaybackController
 import com.lollipop.mediaflow.playback.FlowPreloadEffect
 import com.lollipop.mediaflow.playback.SchemeDataSource
+import com.lollipop.mediaflow.playback.ScrubPreviewController
 import com.lollipop.mediaflow.playback.applySubtitleSelection
 import com.lollipop.mediaflow.playback.findSubtitleTracks
 import com.lollipop.mediaflow.playback.PlaybackProgressStore
@@ -243,6 +244,8 @@ private fun FlowVideoPageItem(
     /** 双击快捷跳转的边缘热区宽度（px）：**固定 [DoubleTapEdgeWidth]**，不随屏幕尺寸变化。 */
     val doubleTapEdgeWidthPx = with(LocalDensity.current) { DoubleTapEdgeWidth.toPx() }
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
+    // 进度条拖拽期间的画面预览控制器（关键帧跳转 + 单请求控制）
+    val scrubPreview = remember(player) { player?.let { ScrubPreviewController(it) } }
     var durationMs by remember { mutableLongStateOf(0L) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(false) }
@@ -329,6 +332,10 @@ private fun FlowVideoPageItem(
     }
     DisposableEffect(page) {
         onDispose { onPageReleased() }
+    }
+    DisposableEffect(scrubPreview) {
+        val preview = scrubPreview
+        onDispose { preview?.dispose() }
     }
 
     // 播放自然结束：非循环模式下由页面切到下一页
@@ -674,19 +681,32 @@ private fun FlowVideoPageItem(
                     slideProgress = value
                     if (durationMs > 0L) {
                         positionMs = (value * durationMs).toLong()
+                        scrubPreview?.onPositionChanged(positionMs)
                     }
                 },
                 onSeekTouchDown = {
                     isSliding = true
                     slideProgress = progress
                     clickCounter.reset()
+                    scrubPreview?.start()
                 },
                 onSeekTouchUp = {
                     isSliding = false
                     if (durationMs > 0L) {
                         val target = (slideProgress * durationMs).toLong().coerceIn(0L, durationMs)
-                        player?.seekTo(target)
+                        val preview = scrubPreview
+                        if (preview != null && preview.isActive()) {
+                            preview.stop(target)
+                        } else {
+                            player?.seekTo(target)
+                        }
+                        positionMs = target
                         syncWaveformPosition(target * 1000L)
+                    } else {
+                        val preview = scrubPreview
+                        if (preview != null && preview.isActive()) {
+                            preview.stop(positionMs)
+                        }
                     }
                 },
                 onPlayClick = {
