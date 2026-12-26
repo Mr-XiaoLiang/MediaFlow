@@ -58,6 +58,7 @@ import com.lollipop.mediaflow.playback.waveform.WaveformParseManager
 import com.lollipop.mediaflow.playback.waveform.WaveformParseManager.Status
 import com.lollipop.mediaflow.playback.waveform.WaveformParseManager.ItemState
 import com.lollipop.mediaflow.tools.DisplayFormater
+import com.lollipop.mediaflow.tools.PrivacyLock
 import com.lollipop.mediaflow.ui.BasicComposeActivity
 import com.lollipop.mediaflow.ui.image.MediaImage
 import com.lollipop.mediaflow.ui.theme.currentThemeColor
@@ -88,6 +89,7 @@ class WaveformParseActivity : BasicComposeActivity() {
     @Composable
     override fun Content(innerPadding: PaddingValues) {
         val uiState by WaveformParseManager.state
+        val privacyLocked by PrivacyLock.lockState
         var hasNotificationPermission by remember { mutableStateOf(hasNotificationPermission()) }
         var pendingStart by remember { mutableStateOf(false) }
         val permissionLauncher = rememberLauncherForActivityResult(
@@ -102,6 +104,9 @@ class WaveformParseActivity : BasicComposeActivity() {
 
         LaunchedEffect(Unit) {
             hasNotificationPermission = hasNotificationPermission()
+        }
+        // 隐私模式切换后按当前可见性重新扫描（锁定时不展示隐私分区视频）
+        LaunchedEffect(privacyLocked) {
             WaveformParseManager.refresh()
         }
 

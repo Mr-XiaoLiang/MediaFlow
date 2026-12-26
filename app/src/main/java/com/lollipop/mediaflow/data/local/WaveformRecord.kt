@@ -12,6 +12,7 @@ data class WaveformRecord(
     val uri: String,
     val waveformKey: String,
     val durationMs: Long,
+    val visibility: MediaVisibility,
     val state: WaveformRecordState,
     val error: String?,
     val updatedAt: Long

@@ -16,7 +16,7 @@ import com.lollipop.mediaflow.tools.optString
 import com.lollipop.mediaflow.tools.put
 import com.lollipop.mediaflow.data.MediaMetadata
 
-class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", null, 5) {
+class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", null, 6) {
 
     private val log = registerLog()
 
@@ -37,6 +37,14 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
             return
         }
         createTable(db)
+        if (oldVersion < 6) {
+            // v5 的 WaveformRecord 表缺少 visibility 列，直接重建（曲线文件保留，扫描时会重新认领）
+            try {
+                db?.execSQL("DROP TABLE IF EXISTS ${WaveformRecordTable.TABLE_NAME}")
+                db?.execSQL(WaveformRecordTable.CREATE_TABLE)
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun createTable(db: SQLiteDatabase?) {
@@ -404,14 +412,26 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
 
     // ---- 音量曲线记录（本地视频 docId 一一对应） ----
 
-    fun loadWaveformRecords(): List<WaveformRecord> {
+    /**
+     * 读取指定可见性分区内的音量曲线记录。
+     *
+     * 锁定隐私模式时调用方只传 [MediaVisibility.Public]，不会读取隐私分区记录。
+     */
+    fun loadWaveformRecords(
+        visibilities: Collection<MediaVisibility> = MediaVisibility.entries
+    ): List<WaveformRecord> {
         val result = ArrayList<WaveformRecord>()
+        if (visibilities.isEmpty()) {
+            return result
+        }
         try {
+            val placeholders = visibilities.joinToString(",") { "?" }
+            val args = visibilities.map { it.key }.toTypedArray()
             readableDatabase.query(
                 WaveformRecordTable.TABLE_NAME,
                 WaveformRecordTable.ALL_COLUMNS,
-                null,
-                null,
+                "${WaveformRecordTable.COLUMN_VISIBILITY} IN ($placeholders)",
+                args,
                 null,
                 null,
                 null
@@ -426,6 +446,9 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
                             uri = c.optString(WaveformRecordTable.COLUMN_URI),
                             waveformKey = c.optString(WaveformRecordTable.COLUMN_WAVEFORM_KEY),
                             durationMs = c.optLong(WaveformRecordTable.COLUMN_DURATION_MS),
+                            visibility = MediaVisibility.findByKey(
+                                c.optString(WaveformRecordTable.COLUMN_VISIBILITY)
+                            ),
                             state = state,
                             error = c.optString(WaveformRecordTable.COLUMN_ERROR).ifEmpty { null },
                             updatedAt = c.optLong(WaveformRecordTable.COLUMN_UPDATED_AT)
@@ -446,6 +469,7 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
                 put(WaveformRecordTable.COLUMN_URI, record.uri)
                 put(WaveformRecordTable.COLUMN_WAVEFORM_KEY, record.waveformKey)
                 put(WaveformRecordTable.COLUMN_DURATION_MS, record.durationMs)
+                put(WaveformRecordTable.COLUMN_VISIBILITY, record.visibility.key)
                 put(WaveformRecordTable.COLUMN_STATE, record.state.name)
                 put(WaveformRecordTable.COLUMN_ERROR, record.error)
                 put(WaveformRecordTable.COLUMN_UPDATED_AT, record.updatedAt)
@@ -497,12 +521,17 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
         }
     }
 
-    /** 读取全部本地视频记录（含公开与隐私分区），供后台解析队列扫描。 */
-    fun loadLocalVideoRecords(): List<LocalVideoRecord> {
+    /** 读取指定可见性分区的本地视频记录（含时长元数据），供后台解析队列扫描。 */
+    fun loadLocalVideoRecords(
+        visibilities: Collection<MediaVisibility> = MediaVisibility.entries
+    ): List<LocalVideoRecord> {
         val result = ArrayList<LocalVideoRecord>()
+        if (visibilities.isEmpty()) {
+            return result
+        }
         try {
             fillingMetadataCache()
-            for (visibility in MediaVisibility.entries) {
+            for (visibility in visibilities) {
                 val tableName = when (visibility) {
                     MediaVisibility.Public -> LocalCacheTable.TABLE_NAME_PUBLIC
                     MediaVisibility.Private -> LocalCacheTable.TABLE_NAME_PRIVATE
@@ -542,8 +571,8 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
         return result
     }
 
-    /** 按本地文件 uri 查找视频 docId（用于前台解析完成后回写记录）。 */
-    fun findLocalVideoDocId(uri: String): String? {
+    /** 按本地文件 uri 查找视频 docId 与所属可见性分区（用于前台解析完成后回写记录）。 */
+    fun findLocalVideoEntry(uri: String): Pair<String, MediaVisibility>? {
         if (uri.isEmpty()) {
             return null
         }
@@ -563,25 +592,26 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
                     null
                 ).use { c ->
                     if (c.moveToFirst()) {
-                        return c.optString(LocalCacheTable.COLUMN_DOCUMENT_ID)
+                        return c.optString(LocalCacheTable.COLUMN_DOCUMENT_ID) to visibility
                     }
                 }
             }
         } catch (e: Throwable) {
-            log.e("findLocalVideoDocId", e)
+            log.e("findLocalVideoEntry", e)
         }
         return null
     }
 
     /** 前台解析完成时回写 DONE 记录；本地视频不存在于缓存表时忽略。 */
     fun markWaveformDoneByUri(uri: String, waveformKey: String, durationMs: Long) {
-        val docId = findLocalVideoDocId(uri) ?: return
+        val entry = findLocalVideoEntry(uri) ?: return
         upsertWaveformRecord(
             WaveformRecord(
-                docId = docId,
+                docId = entry.first,
                 uri = uri,
                 waveformKey = waveformKey,
                 durationMs = durationMs,
+                visibility = entry.second,
                 state = WaveformRecordState.DONE,
                 error = null,
                 updatedAt = System.currentTimeMillis()
@@ -779,6 +809,7 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
         const val COLUMN_URI = "uri"
         const val COLUMN_WAVEFORM_KEY = "waveform_key"
         const val COLUMN_DURATION_MS = "duration_ms"
+        const val COLUMN_VISIBILITY = "visibility"
         const val COLUMN_STATE = "state"
         const val COLUMN_ERROR = "error"
         const val COLUMN_UPDATED_AT = "updated_at"
@@ -788,6 +819,7 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
             COLUMN_URI,
             COLUMN_WAVEFORM_KEY,
             COLUMN_DURATION_MS,
+            COLUMN_VISIBILITY,
             COLUMN_STATE,
             COLUMN_ERROR,
             COLUMN_UPDATED_AT
@@ -799,6 +831,7 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
                 $COLUMN_URI TEXT NOT NULL,
                 $COLUMN_WAVEFORM_KEY TEXT NOT NULL,
                 $COLUMN_DURATION_MS INTEGER NOT NULL,
+                $COLUMN_VISIBILITY TEXT NOT NULL DEFAULT 'public',
                 $COLUMN_STATE TEXT NOT NULL,
                 $COLUMN_ERROR TEXT,
                 $COLUMN_UPDATED_AT INTEGER NOT NULL

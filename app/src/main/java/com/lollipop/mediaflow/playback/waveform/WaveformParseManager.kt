@@ -5,17 +5,22 @@ import android.content.Intent
 import android.os.Build
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import com.lollipop.mediaflow.R
 import com.lollipop.mediaflow.data.local.LocalMediaLoader
+import com.lollipop.mediaflow.data.local.MediaVisibility
 import com.lollipop.mediaflow.data.local.WaveformRecord
 import com.lollipop.mediaflow.data.local.WaveformRecordState
 import com.lollipop.mediaflow.page.waveform.WaveformParseService
+import com.lollipop.mediaflow.tools.PrivacyLock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -68,6 +73,7 @@ object WaveformParseManager {
         val lastModified: Long,
         val key: String,
         val durationMs: Long,
+        val visibility: MediaVisibility,
         val state: ItemState = ItemState.PENDING,
         val error: String? = null,
         val progress: Int = 0
@@ -105,6 +111,32 @@ object WaveformParseManager {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        // 隐私模式锁定状态变化时：锁定则暂停运行中的解析，并立即按可见性刷新列表
+        scope.launch {
+            snapshotFlow { PrivacyLock.isLocked }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { locked -> onPrivacyLockChanged(locked) }
+        }
+    }
+
+    /** 当前允许扫描的可见性分区：隐私模式锁定时仅公开分区。 */
+    private fun allowedVisibilities(): List<MediaVisibility> {
+        return if (PrivacyLock.privateVisibility) {
+            listOf(MediaVisibility.Public, MediaVisibility.Private)
+        } else {
+            listOf(MediaVisibility.Public)
+        }
+    }
+
+    private fun onPrivacyLockChanged(locked: Boolean) {
+        if (!isInitialized()) {
+            return
+        }
+        if (locked && _state.value.status == Status.RUNNING) {
+            pause()
+        }
+        refresh()
     }
 
     fun isInitialized(): Boolean = ::appContext.isInitialized
@@ -281,7 +313,8 @@ object WaveformParseManager {
                 val next = current.items.firstOrNull { item ->
                     (item.state == ItemState.PENDING || item.state == ItemState.FAILED) &&
                         item.docId !in failedThisRun &&
-                        item.key !in skipped
+                        item.key !in skipped &&
+                        (item.visibility == MediaVisibility.Public || PrivacyLock.privateVisibility)
                 } ?: break
 
                 if (WaveformActiveKeys.contains(next.key)) {
@@ -348,7 +381,8 @@ object WaveformParseManager {
 
     private suspend fun isAlreadyDone(item: Item): Boolean {
         val records = withContext(Dispatchers.IO) {
-            LocalMediaLoader.getMediaDatabase(appContext).loadWaveformRecords()
+            LocalMediaLoader.getMediaDatabase(appContext)
+                .loadWaveformRecords(listOf(item.visibility))
         }
         val rec = records.firstOrNull { it.docId == item.docId }
         return rec != null &&
@@ -385,6 +419,7 @@ object WaveformParseManager {
             uri = item.uri,
             waveformKey = item.key,
             durationMs = durationMs,
+            visibility = item.visibility,
             state = state,
             error = error,
             updatedAt = System.currentTimeMillis()
@@ -421,10 +456,12 @@ object WaveformParseManager {
         val items: List<Item>
     )
 
-    private suspend fun scanInventory(): Inventory = withContext(Dispatchers.IO) {
+    private suspend fun scanInventory(): Inventory {
+        val visibilities = allowedVisibilities()
+        return withContext(Dispatchers.IO) {
         val db = LocalMediaLoader.getMediaDatabase(appContext)
-        val videos = db.loadLocalVideoRecords()
-        val records = db.loadWaveformRecords().associateBy { it.docId }
+        val videos = db.loadLocalVideoRecords(visibilities)
+        val records = db.loadWaveformRecords(visibilities).associateBy { it.docId }
         val staleDocIds = ArrayList<String>()
         val items = ArrayList<Item>()
         val seen = HashSet<String>()
@@ -459,6 +496,7 @@ object WaveformParseManager {
                                 uri = video.uri,
                                 waveformKey = key,
                                 durationMs = if (data.durationMs > 0L) data.durationMs else video.durationMs,
+                                visibility = video.visibility,
                                 state = WaveformRecordState.DONE,
                                 error = null,
                                 updatedAt = System.currentTimeMillis()
@@ -483,6 +521,7 @@ object WaveformParseManager {
                     lastModified = video.lastModified,
                     key = key,
                     durationMs = video.durationMs,
+                    visibility = video.visibility,
                     state = if (failed) ItemState.FAILED else ItemState.PENDING,
                     error = failedError
                 )
@@ -502,6 +541,7 @@ object WaveformParseManager {
             completed = completed,
             items = items
         )
+        }
     }
 
     private fun updateOngoingNotification(force: Boolean) {
