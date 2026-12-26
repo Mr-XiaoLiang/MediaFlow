@@ -9,6 +9,7 @@ object HomeMenuKeys {
     const val DEBUG_MODE = "DebugMode"
     const val PREFERENCES = "Preferences"
     const val VIDEO_DUPLICATE = "VideoDuplicate"
+    const val WAVEFORM_PARSE = "WaveformParse"
     const val ARCHIVE_RENAME = "ArchiveRename"
     const val SORT_ASSISTANT = "SortAssistant"
 }

@@ -14,6 +14,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.lollipop.mediaflow.data.local.LocalMediaLoader
 import com.lollipop.mediaflow.playback.waveform.LocalAudioWaveformExtractor
 import com.lollipop.mediaflow.playback.waveform.StreamingWaveformAudioProcessor
 import com.lollipop.mediaflow.playback.waveform.WaveformDefaultRenderersFactory
@@ -65,7 +66,11 @@ class FlowPlaybackController(private val activity: ComponentActivity) {
     /** 音量曲线仓库（本地与在线共享 500 条 LRU）。 */
     val waveformRepository = WaveformRepository(
         context = activity.applicationContext,
-        extractor = LocalAudioWaveformExtractor(activity.applicationContext)
+        extractor = LocalAudioWaveformExtractor(activity.applicationContext),
+        onLocalFull = { key, uri, durationMs ->
+            LocalMediaLoader.getMediaDatabase(activity.applicationContext)
+                .markWaveformDoneByUri(uri, key, durationMs)
+        }
     )
 
     /**

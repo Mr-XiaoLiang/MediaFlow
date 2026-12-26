@@ -58,7 +58,14 @@ object LocalMediaBackend : MediaBackend {
         val file = store.findFile(item.mediaId) ?: return
         // 删除（IO）→ 用删除后的快照重投影 → 发布（Main）。
         // 不用 store.fill：它会合并正在进行的旧加载任务，可能把删除前的数据发布出去。
-        val removal = withContext(Dispatchers.IO) { store.removeFile(file).getOrNull() }
+        val removal = withContext(Dispatchers.IO) {
+            val result = store.removeFile(file).getOrNull()
+            if (result != null) {
+                // 级联清理该视频的音量曲线记录与本地文件
+                LocalMediaLoader.getMediaDatabase(context).deleteWaveformForDocIds(listOf(item.mediaId))
+            }
+            result
+        }
         if (removal != null) {
             publish(visibility, removal.data, removal.version)
         } else {

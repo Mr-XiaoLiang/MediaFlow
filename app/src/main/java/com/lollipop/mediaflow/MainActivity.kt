@@ -19,6 +19,7 @@ import com.lollipop.mediaflow.page.settings.PreferencesActivity
 import com.lollipop.mediaflow.page.settings.SourceManagerActivity
 import com.lollipop.mediaflow.page.sort.SortAssistantActivity
 import com.lollipop.mediaflow.page.tools.VideoDuplicateFinderActivity
+import com.lollipop.mediaflow.page.waveform.WaveformParseActivity
 import com.lollipop.mediaflow.tools.MediaIndex
 import com.lollipop.mediaflow.tools.LocalNetworkPermission
 import com.lollipop.mediaflow.tools.MediaPlayLauncher
@@ -188,6 +189,10 @@ class MainActivity : BasicComposeActivity(), HomePageActions,
 
             HomeMenuKeys.VIDEO_DUPLICATE -> {
                 VideoDuplicateFinderActivity.start(this, page = page)
+            }
+
+            HomeMenuKeys.WAVEFORM_PARSE -> {
+                WaveformParseActivity.start(this)
             }
 
             HomeMenuKeys.ARCHIVE_RENAME -> {

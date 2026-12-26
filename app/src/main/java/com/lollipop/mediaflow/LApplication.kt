@@ -9,6 +9,7 @@ import com.lollipop.mediaflow.tools.LLog
 import com.lollipop.mediaflow.tools.LLog.Companion.registerLog
 import com.lollipop.mediaflow.data.local.ArchiveManager
 import com.lollipop.mediaflow.data.local.LocalState
+import com.lollipop.mediaflow.playback.waveform.WaveformParseManager
 import com.lollipop.mediaflow.tools.Preferences
 import com.lollipop.mediaflow.tools.Tasks
 import com.lollipop.mediaflow.ui.guide.GuideSeenStore
@@ -33,6 +34,7 @@ class LApplication : Application() {
         // 类的加载早于生命周期，State 不适懒加载，这里统一显式初始化各来源的业务状态
         // （从 Preferences 注入持久化的 scopeId 等），确保重启 APP 不丢失状态。
         LocalState.initAll()
+        WaveformParseManager.init(this)
         initRemoteSources()
         preload()
     }

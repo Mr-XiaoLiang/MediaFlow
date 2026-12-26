@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -42,11 +43,26 @@ fun interface LocalWaveformExtractor {
 class WaveformRepository(
     context: Context,
     private val extractor: LocalWaveformExtractor? = null,
-    diskDirectory: File = File(context.applicationContext.filesDir, DISK_DIR_NAME)
+    diskDirectory: File = File(context.applicationContext.filesDir, DISK_DIR_NAME),
+    /** 本地 FULL 完成后回调（在 IO 线程执行），用于回写本地视频记录表。 */
+    private val onLocalFull: ((key: String, uri: String, durationMs: Long) -> Unit)? = null
 ) {
 
     private val memory = WaveformLruCache()
-    private val disk = WaveformDiskStore(diskDirectory)
+
+    /** 本地曲线跟随本地视频记录持久化，不参与 LRU 淘汰。 */
+    private val localDisk = WaveformDiskStore(File(diskDirectory, LOCAL_DIR_NAME), maxEntries = 0)
+
+    /** 在线匿名增量记录，保持 500 条 LRU。 */
+    private val remoteDisk = WaveformDiskStore(
+        File(diskDirectory, REMOTE_DIR_NAME),
+        WaveformLruCache.DEFAULT_MAX_ENTRIES
+    )
+
+    private fun diskFor(isLocal: Boolean): WaveformDiskStore {
+        return if (isLocal) localDisk else remoteDisk
+    }
+
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val diskWriteCounts = HashMap<String, Int>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -72,15 +88,17 @@ class WaveformRepository(
         }
         activeKey = key
         val cached = memory.get(key)
-            ?: withContext(Dispatchers.IO) { disk.get(key) }?.also { memory.put(it) }
+            ?: withContext(Dispatchers.IO) { diskFor(isLocal).get(key) }?.also { memory.put(it) }
+        // 本地文件身份已由 key 中的 uri/size/lastModified 绑定，不再用时长严格校验：
+        // 后台解析时元数据时长可能缺失或与播放器时长存在偏差，严格校验会误删可用曲线并触发重新解析。
         val valid = cached?.takeIf {
             it.uri == uri &&
                 it.isLocal == isLocal &&
-                abs(it.durationMs - durationMs) <= DURATION_TOLERANCE_MS
+                (isLocal || abs(it.durationMs - durationMs) <= DURATION_TOLERANCE_MS)
         }
         if (cached != null && valid == null) {
             memory.remove(key)
-            withContext(Dispatchers.IO) { disk.remove(key) }
+            withContext(Dispatchers.IO) { diskFor(isLocal).remove(key) }
         }
         captureData = valid?.takeIf { it.isLocal }
         streamData = valid?.takeIf { !it.isLocal }
@@ -101,8 +119,7 @@ class WaveformRepository(
         onFailure: suspend () -> Unit = {},
         onComplete: suspend () -> Unit = {}
     ) {
-        val extractor = this.extractor
-        if (extractor == null) {
+        if (this.extractor == null) {
             onFailure()
             return
         }
@@ -111,28 +128,55 @@ class WaveformRepository(
             return
         }
         scope.launch(Dispatchers.IO) {
-            // 全进程串行抓取：避免切页时多个解码任务同时与播放争抢系统解码器
-            extractionSemaphore.withPermit {
-                try {
-                    val result = extractor.extract(key, uri, durationMs) { progress ->
-                        updateCapture(progress.copy(isComplete = false))
-                    }
-                    if (isActive && result != null) {
-                        withContext(Dispatchers.Main) {
-                            finishCapture(result.copy(isComplete = true))
-                        }
-                        onComplete()
-                    } else if (isActive) {
-                        onFailure()
-                    }
-                } catch (_: Throwable) {
-                    if (isActive) {
-                        onFailure()
-                    }
-                } finally {
-                    inFlight.remove(key, gate)
-                    gate.complete(Unit)
+            try {
+                val result = captureLocalNow(key, uri, durationMs)
+                if (result != null) {
+                    onComplete()
+                } else if (isActive) {
+                    onFailure()
                 }
+            } catch (_: Throwable) {
+                if (isActive) {
+                    onFailure()
+                }
+            } finally {
+                inFlight.remove(key, gate)
+                gate.complete(Unit)
+            }
+        }
+    }
+
+    /**
+     * 直接执行一次本地全量抓取并等待结束（后台服务队列使用）。
+     *
+     * 成功时同步写入磁盘、更新内存并回调 [onLocalFull]，返回最终 FULL 数据；
+     * 失败或取消返回 null。
+     */
+    suspend fun captureLocalNow(
+        key: String,
+        uri: String,
+        durationMs: Long,
+        onProgress: (VolumeWaveformData) -> Unit = {}
+    ): VolumeWaveformData? {
+        val extractor = this.extractor ?: return null
+        return extractionSemaphore.withPermit {
+            try {
+                val result = extractor.extract(key, uri, durationMs) { progress ->
+                    updateCapture(progress.copy(isComplete = false))
+                    onProgress(progress)
+                }
+                if (result != null && currentCoroutineContext().isActive) {
+                    withContext(Dispatchers.Main) {
+                        finishCaptureForKey(key, result)
+                    }
+                    result.copy(isComplete = true)
+                } else {
+                    null
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
             }
         }
     }
@@ -159,7 +203,7 @@ class WaveformRepository(
             if (memory.get(data.key)?.isComplete == true && !data.isComplete) {
                 return@launch
             }
-            disk.put(data)
+            diskFor(data.isLocal).put(data)
         }
     }
 
@@ -187,14 +231,33 @@ class WaveformRepository(
         }
     }
 
-    /** 抓取成功：合并播放期间已采到的峰值，以 FULL 落盘并停止增量。 */
-    private fun finishCapture(data: VolumeWaveformData) {
-        val full = WaveformRms.merge(data, streamData)
-            ?.copy(isComplete = true)
-            ?: data
-        captureData = full
-        streamData = null
-        publish(full, writeDisk = true)
+    /**
+     * 抓取成功（主线程）：合并播放期间已采到的峰值，以 FULL 同步落盘，
+     * 并在 IO 线程回调 [onLocalFull] 回写本地视频记录。
+     */
+    private suspend fun finishCaptureForKey(key: String, data: VolumeWaveformData) {
+        val full = if (activeKey == key) {
+            WaveformRms.merge(data, streamData)?.copy(isComplete = true) ?: data
+        } else {
+            data.copy(isComplete = true)
+        }
+        if (activeKey == key) {
+            captureData = full
+            streamData = null
+        }
+        val existing = memory.get(full.key)
+        if (existing == null || !existing.isComplete || full.isComplete) {
+            memory.put(full)
+        }
+        if (activeKey == full.key) {
+            _waveform.value = full
+        }
+        withContext(Dispatchers.IO) {
+            diskFor(full.isLocal).put(full)
+            if (full.isLocal && full.isComplete) {
+                onLocalFull?.invoke(full.key, full.uri, full.durationMs)
+            }
+        }
     }
 
     /** 计算并集并按需节流落盘（主线程执行）。 */
@@ -229,6 +292,8 @@ class WaveformRepository(
         /** 离线抓取全局串行信号量，避免与播放争抢系统解码器。 */
         private val extractionSemaphore = Semaphore(1)
         private const val DISK_DIR_NAME = "waveform"
+        private const val LOCAL_DIR_NAME = "local"
+        private const val REMOTE_DIR_NAME = "remote"
         private const val DURATION_TOLERANCE_MS = 1000L
         private const val DISK_WRITE_BUCKET_STEP = 32
     }

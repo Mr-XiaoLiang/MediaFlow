@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
@@ -34,6 +37,7 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.lollipop.mediaflow.R
 import com.lollipop.mediaflow.data.local.ArchiveManager
 import com.lollipop.mediaflow.data.local.ArchiveQuick
 import com.lollipop.mediaflow.data.LMedia
@@ -57,7 +61,9 @@ import com.lollipop.mediaflow.playback.toFlowMediaItem
 import com.lollipop.mediaflow.playback.updatePlaybackProgress
 import com.lollipop.mediaflow.playback.waveform.IncrementalWaveformCollector
 import com.lollipop.mediaflow.playback.waveform.VolumeWaveformData
+import com.lollipop.mediaflow.playback.waveform.WaveformActiveKeys
 import com.lollipop.mediaflow.playback.waveform.WaveformKey
+import com.lollipop.mediaflow.playback.waveform.WaveformParseManager
 import com.lollipop.mediaflow.tools.DisplayFormater
 import com.lollipop.mediaflow.tools.Preferences
 import com.lollipop.mediaflow.ui.effect.effectSourceFromContext
@@ -289,6 +295,8 @@ private fun FlowVideoPageItem(
         }
     }
     var waveformCollector by remember { mutableStateOf<IncrementalWaveformCollector?>(null) }
+    val waveformParseState by WaveformParseManager.state
+    var dismissedParseSession by remember { mutableIntStateOf(-1) }
 
     /** seek 后同步当前 player 的流式采集器时间基准，并重置时间戳单调性基线。 */
     fun syncWaveformPosition(positionUs: Long, targetPlayer: ExoPlayer? = player) {
@@ -479,20 +487,27 @@ private fun FlowVideoPageItem(
             if (cached == null || !cached.isComplete) {
                 // 解析与播放并发：未拿到 FULL 前持续随播放增量采集，避免抓取期间的前几秒漏记。
                 attachIncrementalCollector(null)
-                repository.captureLocal(
-                    key = waveformKey,
-                    uri = mediaUriString,
-                    durationMs = duration,
-                    onFailure = {
-                        // 抓取失败：保留增量采集器继续补全，并集结果保留已解析部分。
-                    },
-                    onComplete = {
-                        withContext(Dispatchers.Main) {
-                            waveformCollector = null
-                            processor.setCollector(null)
+                if (WaveformParseManager.isParsingKey(waveformKey)) {
+                    // 后台服务正在解析当前视频：避免重复解码，仅保留播放增量采集
+                } else {
+                    // 登记前台活跃键，后台队列遇到同一视频时跳过
+                    WaveformActiveKeys.add(waveformKey)
+                    repository.captureLocal(
+                        key = waveformKey,
+                        uri = mediaUriString,
+                        durationMs = duration,
+                        onFailure = {
+                            WaveformActiveKeys.remove(waveformKey)
+                        },
+                        onComplete = {
+                            WaveformActiveKeys.remove(waveformKey)
+                            withContext(Dispatchers.Main) {
+                                waveformCollector = null
+                                processor.setCollector(null)
+                            }
                         }
-                    }
-                )
+                    )
+                }
             } else {
                 waveformCollector = null
                 processor.setCollector(null)
@@ -506,6 +521,7 @@ private fun FlowVideoPageItem(
         onDispose {
             waveformCollector?.flush()
             waveformCollector = null
+            WaveformActiveKeys.remove(waveformKey)
             player?.let { controller.waveformProcessorFor(it)?.setCollector(null) }
         }
     }
@@ -707,6 +723,36 @@ private fun FlowVideoPageItem(
                     FlowSliderTouchMode.Tap
                 } else {
                     FlowSliderTouchMode.Drag
+                }
+            )
+        }
+
+        if (isCurrent &&
+            waveformParseState.status == WaveformParseManager.Status.RUNNING &&
+            dismissedParseSession != waveformParseState.sessionId
+        ) {
+            AlertDialog(
+                onDismissRequest = { dismissedParseSession = waveformParseState.sessionId },
+                title = {
+                    Text(text = stringResource(R.string.waveform_parse_playback_dialog_title))
+                },
+                text = {
+                    Text(text = stringResource(R.string.waveform_parse_playback_dialog_message))
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dismissedParseSession = waveformParseState.sessionId
+                        WaveformParseManager.pause()
+                    }) {
+                        Text(text = stringResource(R.string.waveform_parse_playback_dialog_pause))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        dismissedParseSession = waveformParseState.sessionId
+                    }) {
+                        Text(text = stringResource(R.string.waveform_parse_playback_dialog_continue))
+                    }
                 }
             )
         }

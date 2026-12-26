@@ -5,8 +5,10 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Process
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -49,22 +51,30 @@ class LocalAudioWaveformExtractor(private val context: Context) : LocalWaveformE
             try {
                 fileDescriptor.use { pfd ->
                     extractor.setDataSource(pfd.fileDescriptor)
+                    // 元数据时长可能缺失（后台队列场景）：回退到 MediaMetadataRetriever 读取
+                    val baseDurationMs = if (durationMs > 0L) {
+                        durationMs
+                    } else {
+                        readDurationMsFromRetriever(uri)
+                    }
                     val audioTrack = (0 until extractor.trackCount).firstOrNull { index ->
                         extractor.getTrackFormat(index)
                             .getString(MediaFormat.KEY_MIME)
                             ?.startsWith("audio/") == true
-                    } ?: return@withContext silentFullResult(key, uri, durationMs)
+                    } ?: return@withContext silentFullResult(key, uri, baseDurationMs)
 
                     val format = extractor.getTrackFormat(audioTrack)
                     val mime = format.getString(MediaFormat.KEY_MIME) ?: return@withContext null
-                    val timelineUs = if (durationMs > 0L) {
-                        durationMs * 1000L
-                    } else {
-                        format.getLong(MediaFormat.KEY_DURATION)
+                    val timelineUs = when {
+                        baseDurationMs > 0L -> baseDurationMs * 1000L
+                        format.containsKey(MediaFormat.KEY_DURATION) -> format.getLong(MediaFormat.KEY_DURATION)
+                        else -> 0L
                     }
                     if (timelineUs <= 0L) {
                         return@withContext null
                     }
+                    // 传入时长为 0（元数据缺失）时，用回退得到的时长写入产物，避免产物时长为 0
+                    val resolvedDurationMs = if (baseDurationMs > 0L) baseDurationMs else timelineUs / 1000L
                     extractor.selectTrack(audioTrack)
 
                     val decoder = MediaCodec.createDecoderByType(mime)
@@ -78,10 +88,12 @@ class LocalAudioWaveformExtractor(private val context: Context) : LocalWaveformE
                         timelineUs = timelineUs,
                         key = key,
                         uri = uri,
-                        durationMs = durationMs,
+                        durationMs = resolvedDurationMs,
                         onProgress = onProgress
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Throwable) {
                 null
             } finally {
@@ -263,6 +275,25 @@ class LocalAudioWaveformExtractor(private val context: Context) : LocalWaveformE
             recordedCount = filled,
             isComplete = isComplete
         )
+    }
+
+    /** 用 MediaMetadataRetriever 读取视频时长（毫秒），失败返回 0。 */
+    private fun readDurationMsFromRetriever(uri: String): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, Uri.parse(uri))
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+                ?.coerceAtLeast(0L)
+                ?: 0L
+        } catch (_: Throwable) {
+            0L
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun silentFullResult(

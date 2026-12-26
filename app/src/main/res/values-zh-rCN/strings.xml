@@ -154,4 +154,37 @@
     <string name="webdav_error_base_url">请填写有效的 http:// 或 https:// 地址</string>
     <string name="webdav_error_root_path">根目录必须是以 / 开头的绝对路径</string>
     <string name="content_desc_back">返回</string>
+
+    <!-- 音量曲线后台解析 -->
+    <string name="waveform_parse_title">音频解析</string>
+    <string name="waveform_parse_menu">音频解析</string>
+    <string name="waveform_parse_progress_label">已解析</string>
+    <string name="waveform_parse_section_pending">待解析视频（按时长从短到长）</string>
+    <string name="waveform_parse_empty_pending">所有本地视频均已完成解析。</string>
+    <string name="waveform_parse_empty_all">暂无本地视频。</string>
+    <string name="waveform_parse_button_start">开始解析</string>
+    <string name="waveform_parse_button_pause">暂停</string>
+    <string name="waveform_parse_button_resume">继续解析</string>
+    <string name="waveform_parse_item_pending">待解析</string>
+    <string name="waveform_parse_item_parsing">解析中 %1$d%%</string>
+    <string name="waveform_parse_item_failed">解析失败：%1$s</string>
+    <string name="waveform_parse_failed_unknown">无法读取音频</string>
+    <string name="waveform_parse_error_fgs_start">无法启动后台解析，请稍后重试。</string>
+    <string name="waveform_parse_error_timeout">后台解析已被系统暂停：今日后台运行时长已用完。</string>
+    <string name="waveform_parse_hint_notification">未授予通知权限，将无法显示解析进度通知。</string>
+    <string name="waveform_parse_hint_system_limit">视频较多时，系统可能限制后台运行时长；稍后可再次开始继续解析。</string>
+    <string name="waveform_parse_notify_channel">音量曲线解析</string>
+    <string name="waveform_parse_notify_channel_desc">后台音量曲线解析进度</string>
+    <string name="waveform_parse_notify_progress_title">正在解析音量曲线</string>
+    <string name="waveform_parse_notify_progress_text">%1$d / %2$d · %3$s</string>
+    <string name="waveform_parse_notify_progress_text_idle">%1$d / %2$d · 准备中…</string>
+    <string name="waveform_parse_notify_pause">暂停</string>
+    <string name="waveform_parse_notify_complete_title">音量曲线解析完成</string>
+    <string name="waveform_parse_notify_complete_text">成功 %1$d 个，失败 %2$d 个</string>
+    <string name="waveform_parse_notify_timeout_title">音量曲线解析已暂停</string>
+    <string name="waveform_parse_notify_timeout_text">今日后台运行时长已用完，点击稍后继续</string>
+    <string name="waveform_parse_playback_dialog_title">后台正在解析音量曲线</string>
+    <string name="waveform_parse_playback_dialog_message">当前正在播放视频，是否暂停后台解析？</string>
+    <string name="waveform_parse_playback_dialog_pause">暂停解析</string>
+    <string name="waveform_parse_playback_dialog_continue">继续解析</string>
 </resources>

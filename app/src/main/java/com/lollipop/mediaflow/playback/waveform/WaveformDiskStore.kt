@@ -73,9 +73,12 @@ class WaveformDiskStore(
         directory.listFiles()?.forEach { it.delete() }
     }
 
-    /** 文件数量超过上限时，按最久未访问顺序删除至上限。 */
+    /** 文件数量超过上限时，按最久未访问顺序删除至上限；[maxEntries] 不为正表示不淘汰。 */
     private fun evictIfNeeded() {
-        val limit = maxEntries.coerceAtLeast(1)
+        if (maxEntries <= 0) {
+            return
+        }
+        val limit = maxEntries
         val files = directory.listFiles { file -> file.isFile && file.extension == EXTENSION }
             ?: return
         if (files.size <= limit) {

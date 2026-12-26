@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.provider.DocumentsContract
 import androidx.core.database.sqlite.transaction
 import androidx.core.net.toUri
+import com.lollipop.mediaflow.playback.waveform.WaveformLocalFiles
 import com.lollipop.mediaflow.tools.CursorColumn
 import com.lollipop.mediaflow.tools.LLog.Companion.registerLog
 import com.lollipop.mediaflow.tools.optInt
@@ -15,9 +16,11 @@ import com.lollipop.mediaflow.tools.optString
 import com.lollipop.mediaflow.tools.put
 import com.lollipop.mediaflow.data.MediaMetadata
 
-class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", null, 4) {
+class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", null, 5) {
 
     private val log = registerLog()
+
+    private val appContext = context.applicationContext
 
     private val mediaMetadataCacheMap = mutableMapOf<String, MediaMetadata>()
 
@@ -44,6 +47,7 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
         db?.execSQL(LocalCacheTable.CREATE_TABLE_PUBLIC)
         db?.execSQL(SubtitleCacheTable.CREATE_TABLE_PRIVATE)
         db?.execSQL(SubtitleCacheTable.CREATE_TABLE_PUBLIC)
+        db?.execSQL(WaveformRecordTable.CREATE_TABLE)
     }
 
     fun fillingMetadataCache() {
@@ -349,6 +353,21 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
                 MediaVisibility.Private -> SubtitleCacheTable.TABLE_NAME_PRIVATE
             }
             val database = writableDatabase
+            // 先收集将被清理的旧记录标识，用于级联清理音量曲线记录与文件
+            val removedDocIds = ArrayList<String>()
+            readableDatabase.query(
+                tableName,
+                arrayOf(LocalCacheTable.COLUMN_DOCUMENT_ID),
+                "${LocalCacheTable.COLUMN_MODE_ID} < ?",
+                arrayOf(minModeId.toString()),
+                null,
+                null,
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    removedDocIds.add(c.optString(LocalCacheTable.COLUMN_DOCUMENT_ID))
+                }
+            }
             // 删除旧数据
             val count = database.delete(
                 tableName,
@@ -360,6 +379,7 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
                 "${SubtitleCacheTable.COLUMN_MODE_ID} < ?",
                 arrayOf(minModeId.toString())
             )
+            deleteWaveformForDocIds(removedDocIds)
             log.i("deleteCache: minModeId = $minModeId, count = $count, subtitleCount = $subtitleCount")
         } catch (e: Throwable) {
             log.e("deleteCache", e)
@@ -380,6 +400,193 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
         } catch (e: Exception) {
             log.e("deleteRootUri", e)
         }
+    }
+
+    // ---- 音量曲线记录（本地视频 docId 一一对应） ----
+
+    fun loadWaveformRecords(): List<WaveformRecord> {
+        val result = ArrayList<WaveformRecord>()
+        try {
+            readableDatabase.query(
+                WaveformRecordTable.TABLE_NAME,
+                WaveformRecordTable.ALL_COLUMNS,
+                null,
+                null,
+                null,
+                null,
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val state = runCatching {
+                        WaveformRecordState.valueOf(c.optString(WaveformRecordTable.COLUMN_STATE))
+                    }.getOrDefault(WaveformRecordState.FAILED)
+                    result.add(
+                        WaveformRecord(
+                            docId = c.optString(WaveformRecordTable.COLUMN_DOC_ID),
+                            uri = c.optString(WaveformRecordTable.COLUMN_URI),
+                            waveformKey = c.optString(WaveformRecordTable.COLUMN_WAVEFORM_KEY),
+                            durationMs = c.optLong(WaveformRecordTable.COLUMN_DURATION_MS),
+                            state = state,
+                            error = c.optString(WaveformRecordTable.COLUMN_ERROR).ifEmpty { null },
+                            updatedAt = c.optLong(WaveformRecordTable.COLUMN_UPDATED_AT)
+                        )
+                    )
+                }
+            }
+        } catch (e: Throwable) {
+            log.e("loadWaveformRecords", e)
+        }
+        return result
+    }
+
+    fun upsertWaveformRecord(record: WaveformRecord) {
+        try {
+            val values = ContentValues().apply {
+                put(WaveformRecordTable.COLUMN_DOC_ID, record.docId)
+                put(WaveformRecordTable.COLUMN_URI, record.uri)
+                put(WaveformRecordTable.COLUMN_WAVEFORM_KEY, record.waveformKey)
+                put(WaveformRecordTable.COLUMN_DURATION_MS, record.durationMs)
+                put(WaveformRecordTable.COLUMN_STATE, record.state.name)
+                put(WaveformRecordTable.COLUMN_ERROR, record.error)
+                put(WaveformRecordTable.COLUMN_UPDATED_AT, record.updatedAt)
+            }
+            writableDatabase.insertWithOnConflict(
+                WaveformRecordTable.TABLE_NAME,
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+        } catch (e: Throwable) {
+            log.e("upsertWaveformRecord", e)
+        }
+    }
+
+    fun deleteWaveformForDocIds(docIds: Collection<String>) {
+        if (docIds.isEmpty()) {
+            return
+        }
+        try {
+            val keys = ArrayList<String>()
+            val placeholders = docIds.joinToString(",") { "?" }
+            val args = docIds.toTypedArray()
+            readableDatabase.query(
+                WaveformRecordTable.TABLE_NAME,
+                arrayOf(WaveformRecordTable.COLUMN_WAVEFORM_KEY),
+                "${WaveformRecordTable.COLUMN_DOC_ID} IN ($placeholders)",
+                args,
+                null,
+                null,
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    keys.add(c.optString(WaveformRecordTable.COLUMN_WAVEFORM_KEY))
+                }
+            }
+            writableDatabase.delete(
+                WaveformRecordTable.TABLE_NAME,
+                "${WaveformRecordTable.COLUMN_DOC_ID} IN ($placeholders)",
+                args
+            )
+            keys.forEach { key ->
+                if (key.isNotEmpty()) {
+                    WaveformLocalFiles.delete(appContext, key)
+                }
+            }
+        } catch (e: Throwable) {
+            log.e("deleteWaveformForDocIds", e)
+        }
+    }
+
+    /** 读取全部本地视频记录（含公开与隐私分区），供后台解析队列扫描。 */
+    fun loadLocalVideoRecords(): List<LocalVideoRecord> {
+        val result = ArrayList<LocalVideoRecord>()
+        try {
+            fillingMetadataCache()
+            for (visibility in MediaVisibility.entries) {
+                val tableName = when (visibility) {
+                    MediaVisibility.Public -> LocalCacheTable.TABLE_NAME_PUBLIC
+                    MediaVisibility.Private -> LocalCacheTable.TABLE_NAME_PRIVATE
+                }
+                readableDatabase.query(
+                    tableName,
+                    LocalCacheTable.ALL_COLUMNS,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val mimeType = c.optString(LocalCacheTable.COLUMN_MIME_TYPE)
+                        if (!mimeType.startsWith("video/")) {
+                            continue
+                        }
+                        val docId = c.optString(LocalCacheTable.COLUMN_DOCUMENT_ID)
+                        result.add(
+                            LocalVideoRecord(
+                                docId = docId,
+                                displayName = c.optString(LocalCacheTable.COLUMN_DISPLAY_NAME),
+                                uri = c.optString(LocalCacheTable.COLUMN_URI),
+                                size = c.optLong(LocalCacheTable.COLUMN_SIZE),
+                                lastModified = c.optLong(LocalCacheTable.COLUMN_LAST_MODIFIED),
+                                durationMs = mediaMetadataCacheMap[docId]?.duration ?: 0L,
+                                visibility = visibility
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            log.e("loadLocalVideoRecords", e)
+        }
+        return result
+    }
+
+    /** 按本地文件 uri 查找视频 docId（用于前台解析完成后回写记录）。 */
+    fun findLocalVideoDocId(uri: String): String? {
+        if (uri.isEmpty()) {
+            return null
+        }
+        try {
+            for (visibility in MediaVisibility.entries) {
+                val tableName = when (visibility) {
+                    MediaVisibility.Public -> LocalCacheTable.TABLE_NAME_PUBLIC
+                    MediaVisibility.Private -> LocalCacheTable.TABLE_NAME_PRIVATE
+                }
+                readableDatabase.query(
+                    tableName,
+                    arrayOf(LocalCacheTable.COLUMN_DOCUMENT_ID),
+                    "${LocalCacheTable.COLUMN_URI} = ?",
+                    arrayOf(uri),
+                    null,
+                    null,
+                    null
+                ).use { c ->
+                    if (c.moveToFirst()) {
+                        return c.optString(LocalCacheTable.COLUMN_DOCUMENT_ID)
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            log.e("findLocalVideoDocId", e)
+        }
+        return null
+    }
+
+    /** 前台解析完成时回写 DONE 记录；本地视频不存在于缓存表时忽略。 */
+    fun markWaveformDoneByUri(uri: String, waveformKey: String, durationMs: Long) {
+        val docId = findLocalVideoDocId(uri) ?: return
+        upsertWaveformRecord(
+            WaveformRecord(
+                docId = docId,
+                uri = uri,
+                waveformKey = waveformKey,
+                durationMs = durationMs,
+                state = WaveformRecordState.DONE,
+                error = null,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
     }
 
     private fun updateMediaMetadata(database: SQLiteDatabase, metadata: MediaMetadata) {
@@ -563,6 +770,40 @@ class MediaDatabase(context: Context) : SQLiteOpenHelper(context, "Media.db", nu
             )
             """
 
+    }
+
+    object WaveformRecordTable {
+        const val TABLE_NAME = "WaveformRecord"
+
+        const val COLUMN_DOC_ID = "doc_id"
+        const val COLUMN_URI = "uri"
+        const val COLUMN_WAVEFORM_KEY = "waveform_key"
+        const val COLUMN_DURATION_MS = "duration_ms"
+        const val COLUMN_STATE = "state"
+        const val COLUMN_ERROR = "error"
+        const val COLUMN_UPDATED_AT = "updated_at"
+
+        val ALL_COLUMNS = arrayOf(
+            COLUMN_DOC_ID,
+            COLUMN_URI,
+            COLUMN_WAVEFORM_KEY,
+            COLUMN_DURATION_MS,
+            COLUMN_STATE,
+            COLUMN_ERROR,
+            COLUMN_UPDATED_AT
+        )
+
+        const val CREATE_TABLE = """
+            CREATE TABLE IF NOT EXISTS $TABLE_NAME (
+                $COLUMN_DOC_ID TEXT PRIMARY KEY NOT NULL,
+                $COLUMN_URI TEXT NOT NULL,
+                $COLUMN_WAVEFORM_KEY TEXT NOT NULL,
+                $COLUMN_DURATION_MS INTEGER NOT NULL,
+                $COLUMN_STATE TEXT NOT NULL,
+                $COLUMN_ERROR TEXT,
+                $COLUMN_UPDATED_AT INTEGER NOT NULL
+            )
+        """
     }
 
     enum class MetadataColumn(

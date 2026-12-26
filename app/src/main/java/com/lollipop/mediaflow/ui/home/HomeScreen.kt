@@ -155,6 +155,7 @@ fun HomeScreen(
             .addMenu(HomeMenuKeys.ARCHIVE_RENAME, R.string.archive_rename, 0)
             .addMenu(HomeMenuKeys.SORT_ASSISTANT, R.string.sort_assistant, 0)
             .addMenu(HomeMenuKeys.VIDEO_DUPLICATE, R.string.label_video_duplicate, 0)
+            .addMenu(HomeMenuKeys.WAVEFORM_PARSE, R.string.waveform_parse_menu, 0)
             .addMenu(HomeMenuKeys.DEBUG_MODE, R.string.debug_mode, 0)
             .gravity(Gravity.END)
             .offsetDp(0, 8)
@@ -163,6 +164,7 @@ fun HomeScreen(
                 when (item.tag) {
                     HomeMenuKeys.DEBUG_MODE -> isDebugBuild
                     HomeMenuKeys.VIDEO_DUPLICATE -> page?.mediaType == MediaType.Video
+                    HomeMenuKeys.WAVEFORM_PARSE -> page?.mediaType == MediaType.Video
                     else -> true
                 }
             }

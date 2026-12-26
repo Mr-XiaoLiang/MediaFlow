@@ -154,4 +154,37 @@
     <string name="webdav_error_base_url">Enter a valid http:// or https:// address</string>
     <string name="webdav_error_root_path">Root folder must be an absolute path starting with /</string>
     <string name="content_desc_back">Back</string>
+
+    <!-- 音量曲线后台解析 -->
+    <string name="waveform_parse_title">Audio Waveform Parsing</string>
+    <string name="waveform_parse_menu">Audio Waveform Parsing</string>
+    <string name="waveform_parse_progress_label">Parsed</string>
+    <string name="waveform_parse_section_pending">Videos to parse (shortest first)</string>
+    <string name="waveform_parse_empty_pending">All local videos have been parsed.</string>
+    <string name="waveform_parse_empty_all">No local videos found.</string>
+    <string name="waveform_parse_button_start">Start Parsing</string>
+    <string name="waveform_parse_button_pause">Pause</string>
+    <string name="waveform_parse_button_resume">Resume Parsing</string>
+    <string name="waveform_parse_item_pending">Waiting</string>
+    <string name="waveform_parse_item_parsing">Parsing %1$d%%</string>
+    <string name="waveform_parse_item_failed">Failed: %1$s</string>
+    <string name="waveform_parse_failed_unknown">Unable to decode audio</string>
+    <string name="waveform_parse_error_fgs_start">Unable to start background parsing. Please try again.</string>
+    <string name="waveform_parse_error_timeout">Background parsing was stopped by the system: today\x27s background time limit has been reached.</string>
+    <string name="waveform_parse_hint_notification">Notification permission is not granted. Progress notifications will not be shown.</string>
+    <string name="waveform_parse_hint_system_limit">For large batches, the system may limit background running time. You can start again later to continue.</string>
+    <string name="waveform_parse_notify_channel">Waveform Parsing</string>
+    <string name="waveform_parse_notify_channel_desc">Progress of background audio waveform parsing</string>
+    <string name="waveform_parse_notify_progress_title">Parsing audio waveforms</string>
+    <string name="waveform_parse_notify_progress_text">%1$d / %2$d · %3$s</string>
+    <string name="waveform_parse_notify_progress_text_idle">%1$d / %2$d · Preparing…</string>
+    <string name="waveform_parse_notify_pause">Pause</string>
+    <string name="waveform_parse_notify_complete_title">Waveform parsing finished</string>
+    <string name="waveform_parse_notify_complete_text">Succeeded: %1$d, failed: %2$d</string>
+    <string name="waveform_parse_notify_timeout_title">Waveform parsing paused</string>
+    <string name="waveform_parse_notify_timeout_text">Today\x27s background time limit has been reached. Tap to continue later.</string>
+    <string name="waveform_parse_playback_dialog_title">Background parsing is running</string>
+    <string name="waveform_parse_playback_dialog_message">Pause background waveform parsing while this video is playing?</string>
+    <string name="waveform_parse_playback_dialog_pause">Pause parsing</string>
+    <string name="waveform_parse_playback_dialog_continue">Keep parsing</string>
 </resources>
